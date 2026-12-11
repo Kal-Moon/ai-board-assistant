@@ -1,0 +1,248 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  color: #222;
+  background: #fff;
+  line-height: 1.6;
+}
+
+.container {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 12px;
+  margin-bottom: 24px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.nav {
+  display: flex;
+  gap: 8px;
+}
+
+button {
+  font: inherit;
+  padding: 6px 12px;
+  border: 1px solid #bbb;
+  background: #f7f7f7;
+  color: #222;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #ececec;
+}
+
+.nav-btn.active {
+  background: #222;
+  color: #fff;
+  border-color: #222;
+}
+
+.hidden {
+  display: none;
+}
+
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.section-head h2,
+.view h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+
+.section-head h2 {
+  margin-bottom: 0;
+}
+
+.muted {
+  color: #666;
+  font-size: 14px;
+}
+
+.error {
+  color: #c00;
+  font-size: 14px;
+  margin: 8px 0 0;
+}
+
+.post-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.post-table th,
+.post-table td {
+  border-bottom: 1px solid #e2e2e2;
+  padding: 10px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.post-table th {
+  border-top: 1px solid #bbb;
+  background: #fafafa;
+  font-weight: 600;
+}
+
+.post-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #111;
+  text-align: left;
+  font-weight: 500;
+}
+
+.post-link:hover {
+  background: none;
+  text-decoration: underline;
+}
+
+.tag {
+  display: inline-block;
+  font-size: 12px;
+  padding: 1px 6px;
+  margin: 0 4px 4px 0;
+  border: 1px solid #ccc;
+  background: #f9f9f9;
+}
+
+.post-detail {
+  border: 1px solid #ddd;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.post-detail h2 {
+  margin: 0 0 8px;
+}
+
+.meta {
+  display: flex;
+  gap: 16px;
+  color: #666;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.post-body {
+  white-space: pre-wrap;
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid #eee;
+}
+
+.notice {
+  border: 1px solid #ccc;
+  background: #fafafa;
+  padding: 12px;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
+.comments-section {
+  margin-top: 24px;
+}
+
+.comments-section h3 {
+  font-size: 16px;
+  margin: 0 0 12px;
+}
+
+.comment-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 20px;
+}
+
+.comment-item {
+  border-bottom: 1px solid #eee;
+  padding: 10px 0;
+}
+
+.comment-meta {
+  font-size: 13px;
+  color: #555;
+  margin-bottom: 4px;
+}
+
+.comment-body {
+  white-space: pre-wrap;
+  margin: 0;
+  font-size: 14px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.form-row label {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.form-row input,
+.form-row textarea {
+  font: inherit;
+  padding: 8px;
+  border: 1px solid #bbb;
+  width: 100%;
+}
+
+.form-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ai-result-block {
+  margin-top: 20px;
+}
+
+.ai-result-block h3 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+
+.box {
+  border: 1px solid #ddd;
+  padding: 12px;
+  min-height: 64px;
+  white-space: pre-wrap;
+}
+
+.source-list {
+  margin: 0;
+  padding-left: 20px;
+}

@@ -17,6 +17,8 @@ node_modules/
 
 # Local databases & vector stores
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 chroma_db/

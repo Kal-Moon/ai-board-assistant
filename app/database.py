@@ -1,0 +1,246 @@
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterator
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "board.db"
+
+
+def get_db_path() -> Path:
+    raw = os.getenv("DATABASE_PATH", "").strip()
+    if not raw:
+        return DEFAULT_DB_PATH
+    path = Path(raw)
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+@contextmanager
+def get_connection(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
+    target = db_path or get_db_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(target, timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db(db_path: Path | None = None) -> None:
+    """Create normalized board tables if they do not exist."""
+    with get_connection(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                author TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS comments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                post_id INTEGER NOT NULL,
+                author TEXT NOT NULL,
+                body TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS tags (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE
+            );
+
+            CREATE TABLE IF NOT EXISTS post_tags (
+                post_id INTEGER NOT NULL,
+                tag_id INTEGER NOT NULL,
+                PRIMARY KEY (post_id, tag_id),
+                FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+                FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_comments_post_id ON comments(post_id);
+            CREATE INDEX IF NOT EXISTS idx_post_tags_tag_id ON post_tags(tag_id);
+            """
+        )
+
+
+def _normalize_tags(tags: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for tag in tags:
+        item = tag.strip().lstrip("#")
+        if item and item not in seen:
+            seen.add(item)
+            cleaned.append(item)
+    return cleaned
+
+
+def _fetch_tags_map(conn: sqlite3.Connection, post_ids: list[int]) -> dict[int, list[str]]:
+    if not post_ids:
+        return {}
+    placeholders = ",".join("?" for _ in post_ids)
+    rows = conn.execute(
+        f"""
+        SELECT pt.post_id, t.name
+        FROM post_tags pt
+        JOIN tags t ON t.id = pt.tag_id
+        WHERE pt.post_id IN ({placeholders})
+        ORDER BY t.id ASC
+        """,
+        post_ids,
+    ).fetchall()
+    result: dict[int, list[str]] = {pid: [] for pid in post_ids}
+    for row in rows:
+        result[row["post_id"]].append(row["name"])
+    return result
+
+
+def list_posts(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT p.id, p.title, p.body, p.author, p.created_at,
+                   COUNT(c.id) AS comment_count
+            FROM posts p
+            LEFT JOIN comments c ON c.post_id = p.id
+            GROUP BY p.id
+            ORDER BY p.created_at DESC, p.id DESC
+            """
+        ).fetchall()
+        post_ids = [row["id"] for row in rows]
+        tags_map = _fetch_tags_map(conn, post_ids)
+        return [
+            {
+                "id": row["id"],
+                "title": row["title"],
+                "body": row["body"],
+                "author": row["author"],
+                "tags": tags_map.get(row["id"], []),
+                "comment_count": row["comment_count"],
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
+
+def get_post(post_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, title, body, author, created_at FROM posts WHERE id = ?",
+            (post_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        tags_map = _fetch_tags_map(conn, [post_id])
+        comment_rows = conn.execute(
+            """
+            SELECT id, author, body, created_at
+            FROM comments
+            WHERE post_id = ?
+            ORDER BY created_at ASC, id ASC
+            """,
+            (post_id,),
+        ).fetchall()
+
+        return {
+            "id": row["id"],
+            "title": row["title"],
+            "body": row["body"],
+            "author": row["author"],
+            "tags": tags_map.get(post_id, []),
+            "comments": [
+                {
+                    "id": c["id"],
+                    "author": c["author"],
+                    "body": c["body"],
+                    "created_at": c["created_at"],
+                }
+                for c in comment_rows
+            ],
+            "created_at": row["created_at"],
+        }
+
+
+def create_post(
+    title: str,
+    body: str,
+    author: str,
+    tags: list[str] | None = None,
+    created_at: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    timestamp = created_at or datetime.now().isoformat(timespec="seconds")
+    clean_tags = _normalize_tags(tags or [])
+
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO posts (title, body, author, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (title.strip(), body.strip(), author.strip(), timestamp),
+        )
+        post_id = int(cursor.lastrowid)
+
+        for tag_name in clean_tags:
+            conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (tag_name,))
+            tag_row = conn.execute(
+                "SELECT id FROM tags WHERE name = ?", (tag_name,)
+            ).fetchone()
+            conn.execute(
+                "INSERT OR IGNORE INTO post_tags (post_id, tag_id) VALUES (?, ?)",
+                (post_id, tag_row["id"]),
+            )
+
+    post = get_post(post_id, db_path=db_path)
+    assert post is not None
+    return post
+
+
+def create_comment(
+    post_id: int,
+    author: str,
+    body: str,
+    created_at: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    timestamp = created_at or datetime.now().isoformat(timespec="seconds")
+
+    with get_connection(db_path) as conn:
+        exists = conn.execute("SELECT 1 FROM posts WHERE id = ?", (post_id,)).fetchone()
+        if exists is None:
+            return None
+
+        cursor = conn.execute(
+            """
+            INSERT INTO comments (post_id, author, body, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (post_id, author.strip(), body.strip(), timestamp),
+        )
+        comment_id = int(cursor.lastrowid)
+
+    return {
+        "id": comment_id,
+        "post_id": post_id,
+        "author": author.strip(),
+        "body": body.strip(),
+        "created_at": timestamp,
+    }
