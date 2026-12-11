@@ -47,9 +47,9 @@ uvicorn app.main:app --reload
 | 화면 | 주요 기능 |
 |---|---|
 | 게시글 목록 | 제목, 작성자, 태그, 작성일 표시 |
-| 게시글 상세 | 본문, 댓글 목록/작성, AI 요약 버튼 |
-| 게시글 작성 | 제목, 본문, 태그 입력 및 "AI로 점검" |
-| AI 도우미 | 질문 입력, 답변 출력, 참고 게시글 표시 |
+| 게시글 상세 | 본문, 댓글 목록/작성, 수정·삭제, AI 요약 버튼 |
+| 게시글 작성 / 수정 | 제목, 작성자, 태그(선택), 본문(선택) 입력 및 "AI로 점검" |
+| AI 도우미 (우측 하단 창) | 어느 화면에서나 열고 닫는 플로팅 봇 창, 질문 입력, 답변 출력, 참고 게시글 표시 |
 
 ## 5. API 목록
 
@@ -58,6 +58,8 @@ uvicorn app.main:app --reload
 | `GET` | `/api/posts` | 게시글 목록 조회 |
 | `GET` | `/api/posts/<id>` | 게시글 상세 조회 |
 | `POST` | `/api/posts` | 게시글 작성 |
+| `PUT` | `/api/posts/<id>` | 게시글 수정 |
+| `DELETE` | `/api/posts/<id>` | 게시글 삭제 |
 | `POST` | `/api/posts/<id>/comments` | 댓글 작성 |
 | `POST` | `/api/rag/ask` | 게시판 데이터 기반 RAG 질의응답 (Day 3 예정) |
 | `POST` | `/api/agent/run` | 자연어 요청 기반 Agent 실행 (Day 5 예정) |

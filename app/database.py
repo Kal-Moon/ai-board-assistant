@@ -244,3 +244,42 @@ def create_comment(
         "body": body.strip(),
         "created_at": timestamp,
     }
+
+
+def update_post(
+    post_id: int,
+    title: str,
+    body: str = "",
+    tags: list[str] | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    clean_tags = _normalize_tags(tags or [])
+
+    with get_connection(db_path) as conn:
+        exists = conn.execute("SELECT 1 FROM posts WHERE id = ?", (post_id,)).fetchone()
+        if exists is None:
+            return None
+
+        conn.execute(
+            "UPDATE posts SET title = ?, body = ? WHERE id = ?",
+            (title.strip(), body.strip(), post_id),
+        )
+        conn.execute("DELETE FROM post_tags WHERE post_id = ?", (post_id,))
+
+        for tag_name in clean_tags:
+            conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (tag_name,))
+            tag_row = conn.execute(
+                "SELECT id FROM tags WHERE name = ?", (tag_name,)
+            ).fetchone()
+            conn.execute(
+                "INSERT OR IGNORE INTO post_tags (post_id, tag_id) VALUES (?, ?)",
+                (post_id, tag_row["id"]),
+            )
+
+    return get_post(post_id, db_path=db_path)
+
+
+def delete_post(post_id: int, db_path: Path | None = None) -> bool:
+    with get_connection(db_path) as conn:
+        cursor = conn.execute("DELETE FROM posts WHERE id = ?", (post_id,))
+        return cursor.rowcount > 0

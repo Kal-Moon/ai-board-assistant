@@ -13,7 +13,7 @@ body {
 .container {
   max-width: 860px;
   margin: 0 auto;
-  padding: 24px 16px 48px;
+  padding: 24px 16px 88px;
 }
 
 .header {
@@ -32,7 +32,8 @@ body {
   font-size: 20px;
 }
 
-.nav {
+.nav,
+.btn-group {
   display: flex;
   gap: 8px;
 }
@@ -65,6 +66,8 @@ button:hover {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 12px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .section-head h2,
@@ -106,6 +109,12 @@ button:hover {
   border-top: 1px solid #bbb;
   background: #fafafa;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.post-table td:first-child,
+.post-table td:nth-child(3) {
+  white-space: nowrap;
 }
 
 .post-link {
@@ -221,28 +230,115 @@ button:hover {
   width: 100%;
 }
 
+.form-row input[readonly] {
+  background: #f3f3f3;
+  color: #666;
+}
+
 .form-actions {
   display: flex;
   gap: 8px;
 }
 
+/* 우측 하단 플로팅 AI 도우미 창 */
+.ai-widget {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.ai-toggle-btn {
+  background: #222;
+  color: #fff;
+  border-color: #222;
+  padding: 10px 16px;
+  font-size: 14px;
+}
+
+.ai-toggle-btn:hover {
+  background: #333;
+}
+
+.ai-panel {
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  height: 460px;
+  max-height: calc(100vh - 96px);
+  background: #fff;
+  border: 1px solid #bbb;
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-panel.hidden {
+  display: none;
+}
+
+.ai-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid #ddd;
+  background: #fafafa;
+  font-size: 14px;
+}
+
+.ai-close-btn {
+  padding: 2px 8px;
+  line-height: 1.2;
+}
+
+.ai-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.ai-panel-footer {
+  display: flex;
+  gap: 6px;
+  padding: 10px;
+  border-top: 1px solid #ddd;
+  background: #fafafa;
+}
+
+.ai-panel-footer input {
+  flex: 1;
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 8px;
+  border: 1px solid #bbb;
+}
+
 .ai-result-block {
-  margin-top: 20px;
+  margin-bottom: 16px;
+}
+
+.ai-result-block:last-child {
+  margin-bottom: 0;
 }
 
 .ai-result-block h3 {
-  font-size: 15px;
-  margin: 0 0 8px;
+  font-size: 14px;
+  margin: 0 0 6px;
 }
 
 .box {
   border: 1px solid #ddd;
-  padding: 12px;
+  padding: 10px;
   min-height: 64px;
   white-space: pre-wrap;
+  font-size: 14px;
 }
 
 .source-list {
   margin: 0;
-  padding-left: 20px;
+  padding-left: 18px;
+  font-size: 14px;
 }

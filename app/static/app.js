@@ -1,16 +1,16 @@
 let currentPostId = null;
+let currentPostData = null;
+let editingPostId = null;
 
 const views = {
   list: document.getElementById("view-list"),
   detail: document.getElementById("view-detail"),
   write: document.getElementById("view-write"),
-  ai: document.getElementById("view-ai"),
 };
 
 const navButtons = {
   list: document.getElementById("nav-list"),
   write: document.getElementById("nav-write"),
-  ai: document.getElementById("nav-ai"),
 };
 
 function showView(name) {
@@ -35,6 +35,42 @@ function renderTags(container, tags) {
     span.textContent = `#${tag}`;
     container.appendChild(span);
   });
+}
+
+function openCreateForm() {
+  editingPostId = null;
+  document.getElementById("write-heading").textContent = "게시글 작성";
+  document.getElementById("btn-submit-post").textContent = "저장";
+  document.getElementById("btn-cancel-edit").classList.add("hidden");
+
+  const authorInput = document.getElementById("post-author");
+  authorInput.readOnly = false;
+  document.getElementById("post-form").reset();
+  document.getElementById("post-error").classList.add("hidden");
+  document.getElementById("write-ai-box").classList.add("hidden");
+
+  showView("write");
+}
+
+function openEditForm() {
+  if (!currentPostData) return;
+
+  editingPostId = currentPostData.id;
+  document.getElementById("write-heading").textContent = "게시글 수정";
+  document.getElementById("btn-submit-post").textContent = "수정 저장";
+  document.getElementById("btn-cancel-edit").classList.remove("hidden");
+
+  document.getElementById("post-title").value = currentPostData.title;
+  const authorInput = document.getElementById("post-author");
+  authorInput.value = currentPostData.author;
+  authorInput.readOnly = true;
+  document.getElementById("post-tags").value = (currentPostData.tags || []).join(", ");
+  document.getElementById("post-body").value = currentPostData.body || "";
+
+  document.getElementById("post-error").classList.add("hidden");
+  document.getElementById("write-ai-box").classList.add("hidden");
+
+  showView("write");
 }
 
 async function fetchPosts() {
@@ -89,6 +125,7 @@ async function fetchPosts() {
 
 async function openPostDetail(postId) {
   currentPostId = postId;
+  currentPostData = null;
   showView("detail");
 
   const aiBox = document.getElementById("detail-ai-box");
@@ -102,12 +139,13 @@ async function openPostDetail(postId) {
     const res = await fetch(`/api/posts/${postId}`);
     if (!res.ok) throw new Error("게시글을 불러오지 못했습니다.");
     const post = await res.json();
+    currentPostData = post;
 
     document.getElementById("detail-title").textContent = post.title;
     document.getElementById("detail-author").textContent = `작성자: ${post.author}`;
     document.getElementById("detail-date").textContent = `작성일: ${formatDate(post.created_at)}`;
     renderTags(document.getElementById("detail-tags"), post.tags);
-    document.getElementById("detail-body").textContent = post.body;
+    document.getElementById("detail-body").textContent = post.body || "(본문 없음)";
 
     const comments = post.comments || [];
     document.getElementById("detail-comment-count").textContent = String(comments.length);
@@ -143,7 +181,7 @@ async function openPostDetail(postId) {
   }
 }
 
-async function handleCreatePost(event) {
+async function handleSavePost(event) {
   event.preventDefault();
   const errEl = document.getElementById("post-error");
   errEl.classList.add("hidden");
@@ -159,10 +197,15 @@ async function handleCreatePost(event) {
     .filter(Boolean);
 
   try {
-    const res = await fetch("/api/posts", {
-      method: "POST",
+    const isEdit = editingPostId !== null;
+    const url = isEdit ? `/api/posts/${editingPostId}` : "/api/posts";
+    const method = isEdit ? "PUT" : "POST";
+    const payload = isEdit ? { title, tags, body } : { title, author, tags, body };
+
+    const res = await fetch(url, {
+      method,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, author, tags, body }),
+      body: JSON.stringify(payload),
     });
 
     if (!res.ok) {
@@ -170,13 +213,33 @@ async function handleCreatePost(event) {
       throw new Error(errData.detail || "게시글 저장에 실패했습니다.");
     }
 
-    const created = await res.json();
+    const saved = await res.json();
+    editingPostId = null;
     document.getElementById("post-form").reset();
     document.getElementById("write-ai-box").classList.add("hidden");
-    await openPostDetail(created.id);
+    await openPostDetail(saved.id);
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove("hidden");
+  }
+}
+
+async function handleDeletePost() {
+  if (!currentPostId) return;
+  if (!window.confirm("이 게시글을 정말 삭제하시겠습니까?")) return;
+
+  try {
+    const res = await fetch(`/api/posts/${currentPostId}`, { method: "DELETE" });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || "게시글 삭제에 실패했습니다.");
+    }
+    currentPostId = null;
+    currentPostData = null;
+    showView("list");
+    await fetchPosts();
+  } catch (err) {
+    window.alert(err.message);
   }
 }
 
@@ -216,24 +279,28 @@ navButtons.list.addEventListener("click", () => {
   fetchPosts();
 });
 
-navButtons.write.addEventListener("click", () => {
-  showView("write");
-});
-
-navButtons.ai.addEventListener("click", () => {
-  showView("ai");
-});
+navButtons.write.addEventListener("click", openCreateForm);
 
 document.getElementById("btn-back-list").addEventListener("click", () => {
   showView("list");
   fetchPosts();
 });
 
+document.getElementById("btn-edit-post").addEventListener("click", openEditForm);
+document.getElementById("btn-delete-post").addEventListener("click", handleDeletePost);
+document.getElementById("btn-cancel-edit").addEventListener("click", () => {
+  if (editingPostId) {
+    openPostDetail(editingPostId);
+  } else {
+    showView("list");
+  }
+});
+
 // 폼 제출 이벤트
-document.getElementById("post-form").addEventListener("submit", handleCreatePost);
+document.getElementById("post-form").addEventListener("submit", handleSavePost);
 document.getElementById("comment-form").addEventListener("submit", handleCreateComment);
 
-// Day 3~5 연동 예정 버튼 (Day 1 최소 동작 안내)
+// Day 3~5 연동 예정 버튼
 document.getElementById("btn-ai-summarize").addEventListener("click", () => {
   const aiBox = document.getElementById("detail-ai-box");
   aiBox.textContent = "AI 요약 기능은 추후(Day 4~5 MCP/통합 단계) 연동될 예정입니다.";
@@ -242,13 +309,25 @@ document.getElementById("btn-ai-summarize").addEventListener("click", () => {
 
 document.getElementById("btn-ai-check").addEventListener("click", () => {
   const aiBox = document.getElementById("write-ai-box");
-  aiBox.textContent = "\"AI로 점검\" 기능은 추후(Day 5 통합 시나리오 단계) 연동될 예정입니다.";
+  aiBox.textContent = '"AI로 점검" 기능은 추후(Day 5 통합 시나리오 단계) 연동될 예정입니다.';
   aiBox.classList.remove("hidden");
+});
+
+// 우측 하단 AI 도우미 봇 창 토글 및 질문
+const aiPanel = document.getElementById("ai-panel");
+document.getElementById("btn-ai-toggle").addEventListener("click", () => {
+  aiPanel.classList.toggle("hidden");
+});
+document.getElementById("btn-ai-close").addEventListener("click", () => {
+  aiPanel.classList.add("hidden");
 });
 
 document.getElementById("ai-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const question = document.getElementById("ai-question").value.trim();
+  const input = document.getElementById("ai-question");
+  const question = input.value.trim();
+  if (!question) return;
+
   const answerEl = document.getElementById("ai-answer");
   const sourcesEl = document.getElementById("ai-sources");
 
@@ -256,6 +335,7 @@ document.getElementById("ai-form").addEventListener("submit", (event) => {
   answerEl.textContent = `[질문: ${question}]\nRAG 질의응답 API(POST /api/rag/ask)는 Day 3에서 연동될 예정입니다.`;
 
   sourcesEl.innerHTML = '<li class="muted">Day 3 RAG 연동 후 참고 게시글이 표시됩니다.</li>';
+  input.value = "";
 });
 
 // 초기 로드

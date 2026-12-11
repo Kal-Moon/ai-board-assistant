@@ -1,12 +1,27 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.database import create_comment, create_post, get_post, init_db, list_posts
-from app.schemas import CommentCreate, CommentResponse, PostCreate, PostDetail, PostSummary
+from app.database import (
+    create_comment,
+    create_post,
+    delete_post,
+    get_post,
+    init_db,
+    list_posts,
+    update_post,
+)
+from app.schemas import (
+    CommentCreate,
+    CommentResponse,
+    PostCreate,
+    PostDetail,
+    PostSummary,
+    PostUpdate,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -51,6 +66,33 @@ def api_create_post(payload: PostCreate):
         author=payload.author,
         tags=payload.tags,
     )
+
+
+@app.put("/api/posts/{post_id}", response_model=PostDetail)
+def api_update_post(post_id: int, payload: PostUpdate):
+    post = update_post(
+        post_id=post_id,
+        title=payload.title,
+        body=payload.body,
+        tags=payload.tags,
+    )
+    if post is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="게시글을 찾을 수 없습니다.",
+        )
+    return post
+
+
+@app.delete("/api/posts/{post_id}", status_code=status.HTTP_204_NO_CONTENT)
+def api_delete_post(post_id: int):
+    deleted = delete_post(post_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="게시글을 찾을 수 없습니다.",
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.post(

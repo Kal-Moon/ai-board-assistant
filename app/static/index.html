@@ -13,7 +13,6 @@
       <nav class="nav" aria-label="주요 화면">
         <button type="button" id="nav-list" class="nav-btn active">게시글 목록</button>
         <button type="button" id="nav-write" class="nav-btn">게시글 작성</button>
-        <button type="button" id="nav-ai" class="nav-btn">AI 도우미</button>
       </nav>
     </header>
 
@@ -44,7 +43,11 @@
       <section id="view-detail" class="view hidden">
         <div class="section-head">
           <button type="button" id="btn-back-list">목록으로</button>
-          <button type="button" id="btn-ai-summarize">AI 요약</button>
+          <div class="btn-group">
+            <button type="button" id="btn-ai-summarize">AI 요약</button>
+            <button type="button" id="btn-edit-post">수정</button>
+            <button type="button" id="btn-delete-post">삭제</button>
+          </div>
         </div>
 
         <article class="post-detail">
@@ -80,9 +83,9 @@
         </section>
       </section>
 
-      <!-- 3. 게시글 작성 화면 -->
+      <!-- 3. 게시글 작성 / 수정 화면 -->
       <section id="view-write" class="view hidden">
-        <h2>게시글 작성</h2>
+        <h2 id="write-heading">게시글 작성</h2>
         <form id="post-form" class="form">
           <div class="form-row">
             <label for="post-title">제목</label>
@@ -93,49 +96,52 @@
             <input type="text" id="post-author" name="author" required maxlength="50" placeholder="작성자 이름" />
           </div>
           <div class="form-row">
-            <label for="post-tags">태그 (쉼표로 구분)</label>
+            <label for="post-tags">태그 (선택, 쉼표로 구분)</label>
             <input type="text" id="post-tags" name="tags" placeholder="예: OS, 스레드, 질문" />
           </div>
           <div class="form-row">
-            <label for="post-body">본문</label>
-            <textarea id="post-body" name="body" required rows="8" maxlength="10000" placeholder="내용을 입력하세요"></textarea>
+            <label for="post-body">본문 (선택)</label>
+            <textarea id="post-body" name="body" rows="8" maxlength="10000" placeholder="내용을 입력하세요 (비워도 등록 가능)"></textarea>
           </div>
           <div class="form-actions">
             <button type="button" id="btn-ai-check">AI로 점검</button>
-            <button type="submit">저장</button>
+            <button type="button" id="btn-cancel-edit" class="hidden">취소</button>
+            <button type="submit" id="btn-submit-post">저장</button>
           </div>
           <p id="post-error" class="error hidden"></p>
         </form>
         <div id="write-ai-box" class="notice hidden"></div>
       </section>
+    </main>
+  </div>
 
-      <!-- 4. AI 도우미 화면 -->
-      <section id="view-ai" class="view hidden">
-        <h2>AI 도우미</h2>
-        <form id="ai-form" class="form">
-          <div class="form-row">
-            <label for="ai-question">질문</label>
-            <textarea id="ai-question" rows="3" required placeholder="게시판 내용을 바탕으로 질문해 보세요"></textarea>
-          </div>
-          <div class="form-actions">
-            <button type="submit">질문하기</button>
-          </div>
-        </form>
-
+  <!-- 4. 우측 하단 플로팅 AI 도우미 창 -->
+  <aside id="ai-widget" class="ai-widget" aria-label="AI 도우미">
+    <div id="ai-panel" class="ai-panel hidden">
+      <div class="ai-panel-header">
+        <strong>AI 도우미</strong>
+        <button type="button" id="btn-ai-close" class="ai-close-btn" aria-label="닫기">×</button>
+      </div>
+      <div class="ai-panel-body">
         <div class="ai-result-block">
           <h3>답변</h3>
           <div id="ai-answer" class="box muted">질문을 입력하면 여기에 답변이 표시됩니다.</div>
         </div>
-
         <div class="ai-result-block">
           <h3>참고 게시글</h3>
           <ul id="ai-sources" class="source-list">
             <li class="muted">참고 게시글이 여기에 표시됩니다.</li>
           </ul>
         </div>
-      </section>
-    </main>
-  </div>
+      </div>
+      <form id="ai-form" class="ai-panel-footer">
+        <input type="text" id="ai-question" required placeholder="게시판 내용으로 질문하세요" />
+        <button type="submit">전송</button>
+      </form>
+    </div>
+
+    <button type="button" id="btn-ai-toggle" class="ai-toggle-btn">AI 도우미</button>
+  </aside>
 
   <script src="/static/app.js"></script>
 </body>

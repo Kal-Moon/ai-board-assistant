@@ -72,6 +72,52 @@ def test_create_post_and_comment(client):
     assert len(detail_res.json()["comments"]) == 1
 
 
+def test_create_post_with_empty_body_and_tags(client):
+    test_client, _ = client
+
+    res = test_client.post(
+        "/api/posts",
+        json={"title": "제목만 있는 글", "author": "sk", "body": "", "tags": []},
+    )
+    assert res.status_code == 201
+    created = res.json()
+    assert created["title"] == "제목만 있는 글"
+    assert created["body"] == ""
+    assert created["tags"] == []
+
+
+def test_update_and_delete_post(client):
+    test_client, _ = client
+
+    created = test_client.post(
+        "/api/posts",
+        json={"title": "원래 제목", "body": "원래 본문", "author": "sk", "tags": ["초기"]},
+    ).json()
+    post_id = created["id"]
+
+    update_res = test_client.put(
+        f"/api/posts/{post_id}",
+        json={"title": "수정된 제목", "body": "", "tags": ["수정", "테스트"]},
+    )
+    assert update_res.status_code == 200
+    updated = update_res.json()
+    assert updated["title"] == "수정된 제목"
+    assert updated["body"] == ""
+    assert updated["tags"] == ["수정", "테스트"]
+
+    delete_res = test_client.delete(f"/api/posts/{post_id}")
+    assert delete_res.status_code == 204
+    assert test_client.get(f"/api/posts/{post_id}").status_code == 404
+    assert test_client.delete(f"/api/posts/{post_id}").status_code == 404
+    assert (
+        test_client.put(
+            f"/api/posts/{post_id}",
+            json={"title": "없는 글 수정", "body": "", "tags": []},
+        ).status_code
+        == 404
+    )
+
+
 def test_not_found_and_validation_errors(client):
     test_client, _ = client
 
@@ -97,5 +143,6 @@ def test_static_ui_served(client):
     res = test_client.get("/")
     assert res.status_code == 200
     assert "AI Board Assistant" in res.text
+    assert 'id="ai-widget"' in res.text
     assert test_client.get("/static/style.css").status_code == 200
     assert test_client.get("/static/app.js").status_code == 200
