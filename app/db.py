@@ -1,0 +1,132 @@
+"""[Day 1] SQLite 저장소: 게시글/댓글/태그 + tool·agent 로그."""
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+
+DB_PATH = os.environ.get("BOARD_DB", os.path.join(os.path.dirname(__file__), "board.db"))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL, body TEXT NOT NULL, author TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id INTEGER NOT NULL REFERENCES posts(id),
+  author TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tags (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS post_tags (
+  post_id INTEGER NOT NULL REFERENCES posts(id), tag_id INTEGER NOT NULL REFERENCES tags(id),
+  PRIMARY KEY (post_id, tag_id));
+CREATE TABLE IF NOT EXISTS tool_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, tool TEXT, input TEXT, ok INTEGER, output TEXT,
+  ms INTEGER, created_at TEXT);
+CREATE TABLE IF NOT EXISTS agent_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, request TEXT, intent TEXT, steps TEXT, answer TEXT,
+  tools_used TEXT, created_at TEXT);
+"""
+
+
+def now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+@contextmanager
+def conn():
+    """with conn() as c: — 성공하면 commit, 예외면 rollback, 끝나면 항상 close.
+    (sqlite3 연결의 기본 with는 close하지 않아서 Windows에서 board.db가 잠긴다)"""
+    c = sqlite3.connect(DB_PATH)
+    c.row_factory = sqlite3.Row  # row["title"]처럼 이름으로 접근
+    c.execute("PRAGMA foreign_keys = ON")
+    try:
+        with c:
+            yield c
+    finally:
+        c.close()
+
+
+def init():
+    with conn() as c:
+        c.executescript(SCHEMA)
+
+
+# ---------- 게시글 ----------
+def _tags_of(c, post_id):
+    rows = c.execute(
+        "SELECT t.name FROM tags t JOIN post_tags pt ON pt.tag_id = t.id WHERE pt.post_id = ? ORDER BY t.name",
+        (post_id,))
+    return [r["name"] for r in rows]
+
+
+def _post_dict(c, row, with_comments=True):
+    p = dict(row)
+    p["tags"] = _tags_of(c, p["id"])
+    if with_comments:
+        p["comments"] = [dict(r) for r in c.execute(
+            "SELECT id, author, body, created_at FROM comments WHERE post_id = ? ORDER BY created_at, id",
+            (p["id"],))]
+    return p
+
+
+def list_posts():
+    with conn() as c:
+        rows = c.execute("SELECT * FROM posts ORDER BY created_at DESC, id DESC").fetchall()
+        out = []
+        for r in rows:
+            p = _post_dict(c, r, with_comments=False)
+            p["comment_count"] = c.execute("SELECT COUNT(*) FROM comments WHERE post_id = ?", (p["id"],)).fetchone()[0]
+            out.append(p)
+        return out
+
+
+def all_posts_full():
+    with conn() as c:
+        return [_post_dict(c, r) for r in c.execute("SELECT * FROM posts ORDER BY id")]
+
+
+def get_post(post_id):
+    with conn() as c:
+        row = c.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
+        return _post_dict(c, row) if row else None
+
+
+def create_post(title, body, author, tags, created_at=None):
+    with conn() as c:
+        cur = c.execute("INSERT INTO posts (title, body, author, created_at) VALUES (?, ?, ?, ?)",
+                        (title, body, author, created_at or now()))
+        pid = cur.lastrowid
+        for name in dict.fromkeys(t.strip() for t in tags if t.strip()):
+            c.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (name,))
+            tid = c.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()[0]
+            c.execute("INSERT OR IGNORE INTO post_tags VALUES (?, ?)", (pid, tid))
+        return pid
+
+
+def add_comment(post_id, author, body, created_at=None):
+    with conn() as c:
+        cur = c.execute("INSERT INTO comments (post_id, author, body, created_at) VALUES (?, ?, ?, ?)",
+                        (post_id, author, body, created_at or now()))
+        return cur.lastrowid
+
+
+def log_tool(tool, inp, ok, output, ms):
+    with conn() as c:
+        c.execute("INSERT INTO tool_logs (tool, input, ok, output, ms, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                  (tool, json.dumps(inp, ensure_ascii=False), int(ok),
+                   json.dumps(output, ensure_ascii=False)[:2000], ms, now()))
+
+
+def log_agent(request, intent, steps, answer, tools_used):
+    with conn() as c:
+        cur = c.execute(
+            "INSERT INTO agent_logs (request, intent, steps, answer, tools_used, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (request, intent, json.dumps(steps, ensure_ascii=False), answer,
+             json.dumps(tools_used, ensure_ascii=False), now()))
+        return cur.lastrowid
+
+
+def recent_logs(table, limit=20):
+    assert table in ("tool_logs", "agent_logs")  # 테이블 이름은 SQL 파라미터로 못 넣으므로 화이트리스트
+    with conn() as c:
+        return [dict(r) for r in c.execute(f"SELECT * FROM {table} ORDER BY id DESC LIMIT ?", (limit,))]

@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rag.py 줄별 해설</title>
+<meta name="claude:search" content="AI 게시판 도우미 과제의 rag.py 전체 코드를 줄마다 한국어 해설과 나란히 놓은 코드 읽기 교재. 문서화, chunk 나누기, 토큰화, TF-IDF 임베딩, 코사인 유사도 검색, 근거 부족 처리, Gemini 답변까지 단계별 구역과 실제 값 예시가 있다. 왼쪽은 어두운 코드, 오른쪽은 여백 주석처럼 생긴 주해서.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Text:wght@400;600&family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday study, calm and exact
+   IDEA an annotated code listing: the source on the left, margin notes on the right, like a commented textbook
+   PICTURE the pipeline strip at the top, each stage a station that jumps to its block of lines
+   COLOUR navy #0b1433 code panel, cyan #4fc1c6 for RAG stages, yellow #f7e463 marks, white or deep navy page
+   TYPE Red Hat Display 800 titles, Red Hat Text notes, Red Hat Mono code
+   LAYOUT laptop: code 58% | note 42% per row; phone: note under its lines, blank lines hidden */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1433);--ink:light-dark(#0b1433,#eef1fa);--muted:light-dark(#4a5272,#a9b2d6);--line:light-dark(#e1e5f0,#22306a);--note:light-dark(#f6f8fd,#111c46);--code:#0b1433;--codeink:#e6ebff;--rag:#4fc1c6;--mark:#f7e463}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Red Hat Display",system-ui,sans-serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+h1{font-size:clamp(30px,4.4vw,46px);text-wrap:balance}
+h2{font-size:clamp(22px,2.6vw,28px)}
+code{font-family:"Red Hat Mono",ui-monospace,monospace}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{background:var(--code);color:#eef1fa}
+.hero p{color:#c3cbec;max-width:64ch;margin:10px 0 0}
+.pipe{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px;align-items:center}
+.pipe a{display:flex;flex-direction:column;justify-content:center;min-height:56px;padding:8px 14px;border-radius:10px;background:#16245a;color:#eef1fa;text-decoration:none;border:1px solid #2d3c82;font-weight:600}
+.pipe a small{font-weight:400;color:#a9b2d6;font-size:13px}
+.pipe a:hover,.pipe a:focus-visible{background:var(--rag);color:var(--code);outline:none}
+.pipe a:hover small,.pipe a:focus-visible small{color:var(--code)}
+.pipe i{color:var(--mark);font-style:normal;font-weight:800}
+.nav{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);background:var(--bg);border-bottom:1px solid var(--line)}
+.nav a{flex:none;color:var(--ink);text-decoration:none;padding:6px 12px;border-radius:16px;border:1px solid var(--line);font-size:14px;min-height:36px;display:flex;align-items:center}
+.nav a:hover,.nav a:focus-visible{border-color:var(--rag);outline:none}
+@media(min-width:900px){.nav{position:sticky;top:0;z-index:2}}
+.tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
+.tools label{display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer;font-weight:600}
+.tools input{width:20px;height:20px;accent-color:var(--rag)}
+.sec{margin:34px 0 10px;padding-left:14px;border-left:5px solid var(--rag)}
+.sec p{margin:6px 0;color:var(--muted)}
+.ex{background:var(--note);border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-top:8px;font-size:15px;overflow-wrap:anywhere}
+.ex b{color:var(--ink);margin-right:6px}
+.row{display:grid;grid-template-columns:minmax(0,58fr) minmax(0,42fr);border-bottom:1px solid var(--line)}
+.code{background:var(--code);color:var(--codeink);padding:6px 0}
+.ln{display:flex;font-size:14px;line-height:1.65}
+.ln .no{flex:none;width:3.2em;text-align:right;padding-right:12px;color:#6573ad;user-select:none}
+.ln code{padding-right:14px;white-space:pre-wrap;overflow-wrap:anywhere}  /* 긴 줄은 칸 안에서 줄바꿈 */
+.note{background:var(--note);padding:8px 14px;font-size:15px;line-height:1.55}
+.note code{background:light-dark(#e6eaf6,#1d2b66);padding:0 4px;border-radius:4px;font-size:14px}
+.tagno{display:inline-block;font-size:12px;font-weight:600;color:var(--code);background:var(--mark);border-radius:8px;padding:0 7px;margin-right:6px}
+.row.blank .code{padding:0}.row.blank .ln{line-height:.9}
+.row:target .note{background:color-mix(in srgb,var(--mark) 35%,var(--note))}
+.hide-notes .row{grid-template-columns:minmax(0,1fr)}.hide-notes .note{display:none}
+.k{color:#ff8fa3}.s{color:#9fe3a2}.c{color:#8590bd;font-style:italic}.n{color:#f7c66b}.b{color:#7cc7ff}
+.foot{color:var(--muted);font-size:14px}
+@media(max-width:720px){.row{grid-template-columns:minmax(0,1fr)}.row.blank{display:none}.note{border-top:1px solid var(--line)}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+html{scroll-behavior:smooth}
+</style>
+</head>
+<body>
+<header class="band hero">
+  <div class="wrap">
+    <h1>rag.py 한 줄씩 읽기</h1>
+    <p>게시판 RAG 코드 전체(143줄)를 줄마다 해설과 나란히 놓았습니다. 아래 단계를 누르면 그 부분 코드로 바로 이동합니다. 구역마다 지금 프로젝트에서 실제로 나오는 값을 같이 적었습니다.</p>
+    <div class="pipe">
+      <a href="#chunk">게시글 → 조각<small>19–39줄</small></a><i>→</i>
+      <a href="#tokens">토큰<small>43–51줄</small></a><i>→</i>
+      <a href="#index">TF-IDF 벡터<small>54–84줄</small></a><i>→</i>
+      <a href="#group">글 단위 검색<small>103–114줄</small></a><i>→</i>
+      <a href="#answer">근거 확인 · 답변<small>118–143줄</small></a>
+    </div>
+  </div>
+</header>
+<nav class="nav" aria-label="구역"><a href="#setup">준비</a><a href="#chunk">게시글 → 문서 → 조각</a><a href="#tokens">텍스트 → 토큰</a><a href="#index">토큰 → 벡터 (TF-IDF 임베딩)</a><a href="#store">인덱스 보관과 갱신</a><a href="#group">조각 → 게시글 단위</a><a href="#prompt">Gemini에게 주는 지시</a><a href="#answer">근거 확인 → 답변</a></nav>
+<main class="band" style="padding-top:20px">
+  <div class="wrap" id="body">
+    <div class="tools"><label><input type="checkbox" id="hide"> 해설 숨기고 코드만 보기</label><span class="foot">줄 번호 링크: 주소 끝에 #L81 처럼 붙이면 그 줄로 이동합니다.</span></div>
+<section class="sec" id="setup"><h2>준비</h2><p>가져올 도구와 조정값 네 개.</p><div class="ex"><b>실제 값</b> 바꿔 볼 만한 값: <code>CHUNK_SIZE</code>, <code>CHUNK_OVERLAP</code>, <code>TOP_K</code>, <code>MIN_SCORE</code>.</div></section>
+<div class="row" id="L1"><div class="code"><div class="ln"><span class="no">1</span><code><span class="s">&quot;&quot;&quot;RAG: 게시글 -&gt; 문서 -&gt; chunk -&gt; 로컬 임베딩(TF-IDF, 글자 2-gram + 단어) -&gt; top-k 검색 -&gt; Gemini 답변.&quot;&quot;&quot;</span></code></div></div><div class="note"><span class="tagno">1줄</span>파일 설명(docstring). 이 파일이 하는 일 전체를 한 줄로 요약: 게시글 → 문서 → chunk → 로컬 임베딩 → 상위 k개 검색 → Gemini 답변.</div></div>
+<div class="row" id="L2"><div class="code"><div class="ln"><span class="no">2</span><code><span class="k">import</span> math</code></div></div><div class="note"><span class="tagno">2줄</span><code>log</code> 계산용. TF와 IDF 공식에 씁니다.</div></div>
+<div class="row" id="L3"><div class="code"><div class="ln"><span class="no">3</span><code><span class="k">import</span> re</code></div></div><div class="note"><span class="tagno">3줄</span>정규식. 텍스트에서 영문 단어와 한글 덩어리를 뽑을 때 씁니다.</div></div>
+<div class="row" id="L4"><div class="code"><div class="ln"><span class="no">4</span><code><span class="k">import</span> threading</code></div></div><div class="note"><span class="tagno">4줄</span>잠금(Lock)용. 인덱스를 다시 만들 때 두 요청이 동시에 만들지 않게 합니다.</div></div>
+<div class="row" id="L5"><div class="code"><div class="ln"><span class="no">5</span><code><span class="k">from</span> collections <span class="k">import</span> Counter</code></div></div><div class="note"><span class="tagno">5줄</span>리스트의 항목을 세어 <code>{항목: 개수}</code>로 만들어 주는 도구.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">6</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L7"><div class="code"><div class="ln"><span class="no">7</span><code><span class="k">import</span> numpy <span class="k">as</span> np</code></div></div><div class="note"><span class="tagno">7줄</span>벡터와 행렬 계산 라이브러리.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">8</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L9"><div class="code"><div class="ln"><span class="no">9</span><code><span class="k">import</span> db</code></div><div class="ln"><span class="no">10</span><code><span class="k">import</span> llm</code></div></div><div class="note"><span class="tagno">9–10줄</span>우리 모듈. <code>db</code>는 게시글 읽기, <code>llm</code>은 Gemini 호출.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">11</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L12"><div class="code"><div class="ln"><span class="no">12</span><code>CHUNK_SIZE = <span class="n">300</span></code></div></div><div class="note"><span class="tagno">12줄</span>문서를 <b>300자</b>씩 자릅니다.</div></div>
+<div class="row" id="L13"><div class="code"><div class="ln"><span class="no">13</span><code>CHUNK_OVERLAP = <span class="n">60</span></code></div></div><div class="note"><span class="tagno">13줄</span>앞 조각과 <b>60자</b>를 겹치게 자릅니다. 경계에서 문장이 잘려 맥락이 끊기는 걸 줄입니다.</div></div>
+<div class="row" id="L14"><div class="code"><div class="ln"><span class="no">14</span><code>TOP_K = <span class="n">5</span></code></div></div><div class="note"><span class="tagno">14줄</span>검색 결과를 상위 <b>5개</b>까지 씁니다.</div></div>
+<div class="row" id="L15"><div class="code"><div class="ln"><span class="no">15</span><code>MIN_SCORE = <span class="n">0.16</span>  <span class="c"># 이 점수 미만이면 &quot;근거 부족&quot;</span></code></div></div><div class="note"><span class="tagno">15줄</span>유사도가 <b>0.16</b>보다 낮으면 근거 부족. 관련·무관 질문의 실제 점수를 찍어 보고 정한 값입니다.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">16</span><code> </code></div></div><div class="note"></div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">17</span><code> </code></div></div><div class="note"></div></div>
+<section class="sec" id="chunk"><h2>게시글 → 문서 → 조각</h2><p>제목·태그·본문·댓글을 합치고 300자씩 60자 겹쳐 자른 뒤 출처 머리말을 붙입니다.</p><div class="ex"><b>실제 값</b> 700자 문서 → 조각 길이 <code>[300, 300, 220]</code> (0~300, 240~540, 480~700)</div></section>
+<div class="row" id="L18"><div class="code"><div class="ln"><span class="no">18</span><code><span class="c"># ---------- 문서화 / chunk ----------</span></code></div></div><div class="note"><span class="tagno">18줄</span>구역 구분 주석: 여기부터 문서화와 chunk.</div></div>
+<div class="row" id="L19"><div class="code"><div class="ln"><span class="no">19</span><code><span class="k">def</span> post_to_document(p):</code></div></div><div class="note"><span class="tagno">19줄</span>게시글 dict <code>p</code>를 텍스트 한 덩어리로 바꾸는 함수.</div></div>
+<div class="row" id="L20"><div class="code"><div class="ln"><span class="no">20</span><code>    lines = [<span class="s">f&quot;</span><span class="s">제목: </span>{p[<span class="s">&#x27;title&#x27;</span>]}<span class="s">&quot;</span>, <span class="s">f&quot;</span><span class="s">태그: </span>{<span class="s">&#x27;, &#x27;</span>.join(p[<span class="s">&#x27;tags&#x27;</span>])}<span class="s">&quot;</span>, <span class="s">f&quot;</span><span class="s">본문: </span>{p[<span class="s">&#x27;body&#x27;</span>]}<span class="s">&quot;</span>]</code></div></div><div class="note"><span class="tagno">20줄</span>제목, 태그(쉼표로 이어 붙임), 본문을 한 줄씩 리스트로 만듭니다.</div></div>
+<div class="row" id="L21"><div class="code"><div class="ln"><span class="no">21</span><code>    lines += [<span class="s">f&quot;</span><span class="s">댓글(</span>{c[<span class="s">&#x27;author&#x27;</span>]}<span class="s">): </span>{c[<span class="s">&#x27;body&#x27;</span>]}<span class="s">&quot;</span> <span class="k">for</span> c <span class="k">in</span> p.get(<span class="s">&quot;comments&quot;</span>, [])]</code></div></div><div class="note"><span class="tagno">21줄</span>댓글마다 "댓글(작성자): 내용" 한 줄씩 추가. 답이 댓글에 있는 경우가 많아서 댓글도 넣습니다. 댓글이 없으면 <code>get</code>이 빈 리스트를 줘서 오류가 안 납니다.</div></div>
+<div class="row" id="L22"><div class="code"><div class="ln"><span class="no">22</span><code>    <span class="k">return</span> <span class="s">&quot;\n&quot;</span>.join(lines)</code></div></div><div class="note"><span class="tagno">22줄</span>줄들을 줄바꿈으로 이어 문자열 하나로 반환.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">23</span><code> </code></div></div><div class="note"></div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">24</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L25"><div class="code"><div class="ln"><span class="no">25</span><code><span class="k">def</span> chunk_text(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):</code></div></div><div class="note"><span class="tagno">25줄</span>문서를 조각으로 자르는 함수. 크기와 겹침의 기본값은 300, 60.</div></div>
+<div class="row" id="L26"><div class="code"><div class="ln"><span class="no">26</span><code>    <span class="k">if</span> <span class="b">len</span>(text) &lt;= size:</code></div><div class="ln"><span class="no">27</span><code>        <span class="k">return</span> [text]</code></div></div><div class="note"><span class="tagno">26–27줄</span>300자 이하면 자르지 않고 조각 하나짜리 리스트로 반환.</div></div>
+<div class="row" id="L28"><div class="code"><div class="ln"><span class="no">28</span><code>    chunks, start = [], <span class="n">0</span></code></div></div><div class="note"><span class="tagno">28줄</span>결과 리스트와 시작 위치(0번째 글자)를 준비.</div></div>
+<div class="row" id="L29"><div class="code"><div class="ln"><span class="no">29</span><code>    <span class="k">while</span> start &lt; <span class="b">len</span>(text):</code></div></div><div class="note"><span class="tagno">29줄</span>시작 위치가 문서 끝을 넘기 전까지 반복.</div></div>
+<div class="row" id="L30"><div class="code"><div class="ln"><span class="no">30</span><code>        chunks.append(text[start:start + size])</code></div></div><div class="note"><span class="tagno">30줄</span><code>start</code>부터 300자를 잘라 추가 (문자열 슬라이싱).</div></div>
+<div class="row" id="L31"><div class="code"><div class="ln"><span class="no">31</span><code>        <span class="k">if</span> start + size &gt;= <span class="b">len</span>(text):</code></div><div class="ln"><span class="no">32</span><code>            <span class="k">break</span></code></div></div><div class="note"><span class="tagno">31–32줄</span>방금 자른 조각이 문서 끝까지 닿았으면 더 자를 게 없으니 종료.</div></div>
+<div class="row" id="L33"><div class="code"><div class="ln"><span class="no">33</span><code>        start += size - overlap</code></div></div><div class="note"><span class="tagno">33줄</span>다음 시작점을 <b>240자</b>(300 − 60) 뒤로. 그래서 앞 조각과 60자가 겹칩니다.</div></div>
+<div class="row" id="L34"><div class="code"><div class="ln"><span class="no">34</span><code>    <span class="k">return</span> chunks</code></div></div><div class="note"><span class="tagno">34줄</span>조각 리스트 반환.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">35</span><code> </code></div></div><div class="note"></div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">36</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L37"><div class="code"><div class="ln"><span class="no">37</span><code><span class="k">def</span> post_to_chunks(p):</code></div></div><div class="note"><span class="tagno">37줄</span>게시글 하나를 조각 리스트로 바꾸는 함수.</div></div>
+<div class="row" id="L38"><div class="code"><div class="ln"><span class="no">38</span><code>    head = <span class="s">f&quot;</span><span class="s">[#</span>{p[<span class="s">&#x27;id&#x27;</span>]}<span class="s">] </span>{p[<span class="s">&#x27;title&#x27;</span>]}<span class="s">\n</span><span class="s">&quot;</span>  <span class="c"># 잘린 chunk에도 어떤 글인지 남도록 제목을 붙인다</span></code></div></div><div class="note"><span class="tagno">38줄</span>"[#14] RAG에서 chunk size는…" 같은 머리말. 본문 중간이 잘린 조각만 봐도 어느 글인지 알 수 있고, 답변의 [#id] 출처 표기에도 쓰입니다.</div></div>
+<div class="row" id="L39"><div class="code"><div class="ln"><span class="no">39</span><code>    <span class="k">return</span> [head + c <span class="k">for</span> c <span class="k">in</span> chunk_text(post_to_document(p))]</code></div></div><div class="note"><span class="tagno">39줄</span>문서로 만들고 → 자르고 → 조각마다 머리말을 붙여 반환.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">40</span><code> </code></div></div><div class="note"></div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">41</span><code> </code></div></div><div class="note"></div></div>
+<section class="sec" id="tokens"><h2>텍스트 → 토큰</h2><p>단어와 한글 2글자 조각을 뽑고 불용어를 뺍니다.</p><div class="ex"><b>실제 값</b> <code>tokens("스레드와 문맥 교환 방법")</code><br>→ <code>['스레드와', '문맥', '교환', '스레', '레드', '드와', '문맥', '교환']</code><br>"방법"은 불용어라 빠지고, 두 글자 단어 "문맥", "교환"은 단어이자 2-gram이라 두 번 들어갑니다.</div></section>
+<div class="row" id="L42"><div class="code"><div class="ln"><span class="no">42</span><code><span class="c"># ---------- 로컬 임베딩 ----------</span></code></div></div><div class="note"><span class="tagno">42줄</span>구역 구분 주석: 여기부터 로컬 임베딩.</div></div>
+<div class="row" id="L43"><div class="code"><div class="ln"><span class="no">43</span><code><span class="c"># 질문마다 나오는 말이라 검색 점수만 부풀리는 2-gram</span></code></div><div class="ln"><span class="no">44</span><code>STOP = <span class="b">set</span>(<span class="s">&quot;방법 궁금 나요 있나 어떻 떻게 하는 무엇 합니 니다 습니 해서 하고 에서 인가 가요 정확 확히 는데 되나 해도 이유 언제 하면 리고&quot;</span>.split())</code></div></div><div class="note"><span class="tagno">43–44줄</span>불용어(stopword). "방법", "궁금"처럼 어떤 질문에나 나와서 엉뚱한 글의 점수만 올리는 조각들. <code>set</code>이라 포함 여부 확인이 빠릅니다.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">45</span><code> </code></div></div><div class="note"></div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">46</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L47"><div class="code"><div class="ln"><span class="no">47</span><code><span class="k">def</span> tokens(text):</code></div></div><div class="note"><span class="tagno">47줄</span>텍스트를 검색용 토큰 리스트로 바꾸는 함수.</div></div>
+<div class="row" id="L48"><div class="code"><div class="ln"><span class="no">48</span><code>    text = text.lower()</code></div></div><div class="note"><span class="tagno">48줄</span>영문을 소문자로. "RAG"와 "rag"를 같은 토큰으로.</div></div>
+<div class="row" id="L49"><div class="code"><div class="ln"><span class="no">49</span><code>    words = re.findall(<span class="s">r&quot;[a-z0-9]+|[가-힣]+&quot;</span>, text)</code></div></div><div class="note"><span class="tagno">49줄</span>영문·숫자 덩어리 또는 한글 덩어리를 단어로 뽑습니다. 공백과 기호는 버립니다.</div></div>
+<div class="row" id="L50"><div class="code"><div class="ln"><span class="no">50</span><code>    grams = [w[i:i + <span class="n">2</span>] <span class="k">for</span> w <span class="k">in</span> words <span class="k">if</span> re.match(<span class="s">r&quot;[가-힣]&quot;</span>, w) <span class="k">for</span> i <span class="k">in</span> <span class="b">range</span>(<span class="b">len</span>(w) - <span class="n">1</span>)]</code></div></div><div class="note"><span class="tagno">50줄</span>한글 단어만 골라 두 글자씩 미끄러지며 자릅니다(2-gram). 조사가 붙어 "스레드와"와 "스레드는"이 다른 단어가 돼도 "스레", "레드"는 공통으로 남습니다.</div></div>
+<div class="row" id="L51"><div class="code"><div class="ln"><span class="no">51</span><code>    <span class="k">return</span> [t <span class="k">for</span> t <span class="k">in</span> words + grams <span class="k">if</span> t <span class="k">not</span> <span class="k">in</span> STOP]</code></div></div><div class="note"><span class="tagno">51줄</span>단어와 2글자 조각을 합치고 불용어는 빼서 반환.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">52</span><code> </code></div></div><div class="note"></div></div>
+<section class="sec" id="index"><h2>토큰 → 벡터 (TF-IDF 임베딩)</h2><p>조각마다 TF×IDF 벡터를 만들어 길이 1로 맞추고, 행렬 곱 한 번으로 질문과의 코사인 유사도를 구합니다.</p><div class="ex"><b>실제 값</b> 현재 조각 38개 × 토큰 약 1,800종. IDF 범위 1.14~3.97, "문맥" 3.05.</div></section>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">53</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L54"><div class="code"><div class="ln"><span class="no">54</span><code><span class="k">class</span> Index:</code></div></div><div class="note"><span class="tagno">54줄</span>모든 조각의 벡터를 들고 있는 검색용 객체.</div></div>
+<div class="row" id="L55"><div class="code"><div class="ln"><span class="no">55</span><code>    <span class="s">&quot;&quot;&quot;shortcut: 전체 재계산 TF-IDF, 글이 수천 개를 넘으면 실제 임베딩 모델 + 벡터 DB로 교체.&quot;&quot;&quot;</span></code></div></div><div class="note"><span class="tagno">55줄</span>한계 메모. 매번 전체를 다시 계산하므로 글이 수천 개를 넘으면 진짜 임베딩 모델과 벡터 DB로 바꿔야 합니다.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">56</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L57"><div class="code"><div class="ln"><span class="no">57</span><code>    <span class="k">def</span> __init__(self, posts):</code></div></div><div class="note"><span class="tagno">57줄</span>게시글 목록으로 인덱스를 만드는 생성자.</div></div>
+<div class="row" id="L58"><div class="code"><div class="ln"><span class="no">58</span><code>        self.chunks = [(p[<span class="s">&quot;id&quot;</span>], p[<span class="s">&quot;title&quot;</span>], c) <span class="k">for</span> p <span class="k">in</span> posts <span class="k">for</span> c <span class="k">in</span> post_to_chunks(p)]</code></div></div><div class="note"><span class="tagno">58줄</span>모든 글의 모든 조각을 (글 id, 제목, 조각 텍스트) 튜플로 펼칩니다. 현재 33개 글 → <b>38개</b> 조각.</div></div>
+<div class="row" id="L59"><div class="code"><div class="ln"><span class="no">59</span><code>        docs = [Counter(tokens(c)) <span class="k">for</span> _, _, c <span class="k">in</span> self.chunks]</code></div></div><div class="note"><span class="tagno">59줄</span>조각마다 토큰을 세어 <code>{토큰: 등장 횟수}</code>. TF의 재료입니다.</div></div>
+<div class="row" id="L60"><div class="code"><div class="ln"><span class="no">60</span><code>        df = Counter(t <span class="k">for</span> d <span class="k">in</span> docs <span class="k">for</span> t <span class="k">in</span> d)</code></div></div><div class="note"><span class="tagno">60줄</span>토큰마다 "몇 개 조각에 나왔나"를 셉니다. DF(Document Frequency).</div></div>
+<div class="row" id="L61"><div class="code"><div class="ln"><span class="no">61</span><code>        self.vocab = {t: i <span class="k">for</span> i, t <span class="k">in</span> <span class="b">enumerate</span>(df)}</code></div></div><div class="note"><span class="tagno">61줄</span>토큰마다 벡터의 몇 번째 칸을 쓸지 번호를 붙입니다. 현재 토큰 종류는 약 1,800개 → 벡터 길이도 약 1,800.</div></div>
+<div class="row" id="L62"><div class="code"><div class="ln"><span class="no">62</span><code>        n = <span class="b">len</span>(docs)</code></div></div><div class="note"><span class="tagno">62줄</span>전체 조각 수.</div></div>
+<div class="row" id="L63"><div class="code"><div class="ln"><span class="no">63</span><code>        self.idf = np.array([math.log((<span class="n">1</span> + n) / (<span class="n">1</span> + df[t])) + <span class="n">1</span> <span class="k">for</span> t <span class="k">in</span> self.vocab])</code></div></div><div class="note"><span class="tagno">63줄</span>IDF: 드문 토큰일수록 큰 값. 현재 1.14(흔함)~3.97(한 조각에만 나옴), "문맥"은 3.05. +1은 0으로 나누기와 가중치 0을 막는 보정.</div></div>
+<div class="row" id="L64"><div class="code"><div class="ln"><span class="no">64</span><code>        self.matrix = np.vstack([self.embed_counts(d) <span class="k">for</span> d <span class="k">in</span> docs]) <span class="k">if</span> docs <span class="k">else</span> np.zeros((<span class="n">0</span>, <span class="n">0</span>))</code></div></div><div class="note"><span class="tagno">64줄</span>조각마다 벡터를 만들어 위아래로 쌓은 행렬(조각 수 × 토큰 수 = 38 × 약 1,800). 글이 하나도 없으면 빈 행렬.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">65</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L66"><div class="code"><div class="ln"><span class="no">66</span><code>    <span class="k">def</span> embed_counts(self, counts):</code></div></div><div class="note"><span class="tagno">66줄</span><code>{토큰: 개수}</code>를 벡터로 바꾸는 함수.</div></div>
+<div class="row" id="L67"><div class="code"><div class="ln"><span class="no">67</span><code>        v = np.zeros(<span class="b">len</span>(self.vocab))</code></div></div><div class="note"><span class="tagno">67줄</span>토큰 종류 수만큼 0으로 채운 벡터.</div></div>
+<div class="row" id="L68"><div class="code"><div class="ln"><span class="no">68</span><code>        <span class="k">for</span> t, c <span class="k">in</span> counts.items():</code></div><div class="ln"><span class="no">69</span><code>            <span class="k">if</span> t <span class="k">in</span> self.vocab:</code></div></div><div class="note"><span class="tagno">68–69줄</span>토큰과 개수를 하나씩 보며, 인덱스가 아는 토큰만 씁니다. 질문에만 있는 처음 보는 토큰은 무시합니다.</div></div>
+<div class="row" id="L70"><div class="code"><div class="ln"><span class="no">70</span><code>                v[self.vocab[t]] = <span class="n">1</span> + math.log(c)</code></div></div><div class="note"><span class="tagno">70줄</span>TF 값. 1번 나오면 1, 10번 나와도 약 3.3. 많이 나올수록 크지만 완만하게.</div></div>
+<div class="row" id="L71"><div class="code"><div class="ln"><span class="no">71</span><code>        v *= self.idf</code></div></div><div class="note"><span class="tagno">71줄</span>칸마다 IDF를 곱합니다 → <b>TF × IDF</b>.</div></div>
+<div class="row" id="L72"><div class="code"><div class="ln"><span class="no">72</span><code>        norm = np.linalg.norm(v)</code></div><div class="ln"><span class="no">73</span><code>        <span class="k">return</span> v / norm <span class="k">if</span> norm <span class="k">else</span> v</code></div></div><div class="note"><span class="tagno">72–73줄</span>벡터 길이로 나눠 <b>길이 1</b>로 맞춥니다. 길이가 0이면(아는 토큰이 하나도 없으면) 그대로.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">74</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L75"><div class="code"><div class="ln"><span class="no">75</span><code>    <span class="k">def</span> embed(self, text):</code></div><div class="ln"><span class="no">76</span><code>        <span class="k">return</span> self.embed_counts(Counter(tokens(text)))</code></div></div><div class="note"><span class="tagno">75–76줄</span>문자열 → 토큰화 → 개수 세기 → 벡터. 질문을 벡터로 만들 때 씁니다.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">77</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L78"><div class="code"><div class="ln"><span class="no">78</span><code>    <span class="k">def</span> search(self, query, k=TOP_K):</code></div></div><div class="note"><span class="tagno">78줄</span>질문과 비슷한 조각 상위 k개를 찾는 함수.</div></div>
+<div class="row" id="L79"><div class="code"><div class="ln"><span class="no">79</span><code>        <span class="k">if</span> <span class="k">not</span> self.chunks:</code></div><div class="ln"><span class="no">80</span><code>            <span class="k">return</span> []</code></div></div><div class="note"><span class="tagno">79–80줄</span>조각이 없으면 빈 결과.</div></div>
+<div class="row" id="L81"><div class="code"><div class="ln"><span class="no">81</span><code>        scores = self.matrix @ self.embed(query)</code></div></div><div class="note"><span class="tagno">81줄</span><b>핵심 한 줄.</b> 행렬 × 질문 벡터 = 모든 조각과의 내적. 둘 다 길이 1이라 내적이 곧 코사인 유사도입니다. 38개 점수가 한 번에 나옵니다.</div></div>
+<div class="row" id="L82"><div class="code"><div class="ln"><span class="no">82</span><code>        order = np.argsort(-scores)[:k]</code></div></div><div class="note"><span class="tagno">82줄</span>점수를 큰 순서로 정렬한 위치 번호 중 앞 k개. <code>-</code>를 붙여 내림차순으로 만듭니다.</div></div>
+<div class="row" id="L83"><div class="code"><div class="ln"><span class="no">83</span><code>        <span class="k">return</span> [{<span class="s">&quot;post_id&quot;</span>: self.chunks[i][<span class="n">0</span>], <span class="s">&quot;title&quot;</span>: self.chunks[i][<span class="n">1</span>],</code></div><div class="ln"><span class="no">84</span><code>                 <span class="s">&quot;chunk&quot;</span>: self.chunks[i][<span class="n">2</span>], <span class="s">&quot;score&quot;</span>: <span class="b">round</span>(<span class="b">float</span>(scores[i]), <span class="n">3</span>)} <span class="k">for</span> i <span class="k">in</span> order]</code></div></div><div class="note"><span class="tagno">83–84줄</span>글 id, 제목, 조각 텍스트, 점수(소수 셋째 자리)를 dict로 반환.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">85</span><code> </code></div></div><div class="note"></div></div>
+<section class="sec" id="store"><h2>인덱스 보관과 갱신</h2><p>인덱스를 한 번 만들어 두고, 글이 바뀌면 잠금을 잡고 다시 만듭니다.</p><div class="ex"><b>실제 값</b> <code>app.py</code>의 글 작성·댓글 작성 API가 <code>rag.rebuild()</code>를 부릅니다.</div></section>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">86</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L87"><div class="code"><div class="ln"><span class="no">87</span><code>_index = <span class="k">None</span></code></div></div><div class="note"><span class="tagno">87줄</span>만든 인덱스를 담아 둘 전역 변수. 처음엔 비어 있습니다.</div></div>
+<div class="row" id="L88"><div class="code"><div class="ln"><span class="no">88</span><code>_lock = threading.Lock()</code></div></div><div class="note"><span class="tagno">88줄</span>Flask가 요청을 동시에 처리할 때 두 요청이 같이 다시 만들지 않게 하는 잠금.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">89</span><code> </code></div></div><div class="note"></div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">90</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L91"><div class="code"><div class="ln"><span class="no">91</span><code><span class="k">def</span> rebuild():</code></div></div><div class="note"><span class="tagno">91줄</span>글이나 댓글이 바뀌면 app.py가 부르는 함수.</div></div>
+<div class="row" id="L92"><div class="code"><div class="ln"><span class="no">92</span><code>    <span class="k">global</span> _index</code></div></div><div class="note"><span class="tagno">92줄</span>함수 안에서 전역 변수를 바꾸겠다는 선언.</div></div>
+<div class="row" id="L93"><div class="code"><div class="ln"><span class="no">93</span><code>    <span class="k">with</span> _lock:</code></div><div class="ln"><span class="no">94</span><code>        _index = Index(db.all_posts_full())</code></div></div><div class="note"><span class="tagno">93–94줄</span>잠금을 잡은 동안 DB의 모든 글(댓글 포함)로 인덱스를 새로 만듭니다.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">95</span><code> </code></div></div><div class="note"></div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">96</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L97"><div class="code"><div class="ln"><span class="no">97</span><code><span class="k">def</span> index():</code></div><div class="ln"><span class="no">98</span><code>    <span class="k">if</span> _index <span class="k">is</span> <span class="k">None</span>:</code></div><div class="ln"><span class="no">99</span><code>        rebuild()</code></div><div class="ln"><span class="no">100</span><code>    <span class="k">return</span> _index</code></div></div><div class="note"><span class="tagno">97–100줄</span>인덱스를 꺼내 쓰는 함수. 아직 안 만들었으면 처음 쓸 때 만듭니다(lazy 생성).</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">101</span><code> </code></div></div><div class="note"></div></div>
+<section class="sec" id="group"><h2>조각 → 게시글 단위</h2><p>조각 15개를 글별로 묶어, 글 점수 = 최고 조각 점수로 상위 5개를 고릅니다.</p><div class="ex"><b>실제 값</b> "프로세스와 스레드 차이" → #1 0.381, #29 0.238, #2 0.19</div></section>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">102</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L103"><div class="code"><div class="ln"><span class="no">103</span><code><span class="k">def</span> search_posts(query, k=TOP_K, exclude_ids=()):</code></div></div><div class="note"><span class="tagno">103줄</span>글 단위 검색. <code>exclude_ids</code>는 빼고 싶은 글 번호. MCP tool(search_posts, detect_duplicate, suggest_tags)도 이 함수를 씁니다.</div></div>
+<div class="row" id="L104"><div class="code"><div class="ln"><span class="no">104</span><code>    <span class="s">&quot;&quot;&quot;chunk top-k를 게시글 단위로 묶는다 (게시글 점수 = 가장 높은 chunk 점수).&quot;&quot;&quot;</span></code></div></div><div class="note"><span class="tagno">104줄</span>설명: 글 점수 = 그 글에서 가장 높은 조각 점수.</div></div>
+<div class="row" id="L105"><div class="code"><div class="ln"><span class="no">105</span><code>    best = {}</code></div></div><div class="note"><span class="tagno">105줄</span><code>{글 id: 결과}</code> 모음.</div></div>
+<div class="row" id="L106"><div class="code"><div class="ln"><span class="no">106</span><code>    <span class="k">for</span> hit <span class="k">in</span> index().search(query, k * <span class="n">3</span>):</code></div></div><div class="note"><span class="tagno">106줄</span>조각을 넉넉히 15개(5 × 3) 가져옵니다. 한 글이 여러 조각을 차지해도 글이 5개 모이게.</div></div>
+<div class="row" id="L107"><div class="code"><div class="ln"><span class="no">107</span><code>        <span class="k">if</span> hit[<span class="s">&quot;post_id&quot;</span>] <span class="k">in</span> exclude_ids:</code></div><div class="ln"><span class="no">108</span><code>            <span class="k">continue</span></code></div></div><div class="note"><span class="tagno">107–108줄</span>제외할 글이면 건너뜁니다.</div></div>
+<div class="row" id="L109"><div class="code"><div class="ln"><span class="no">109</span><code>        cur = best.get(hit[<span class="s">&quot;post_id&quot;</span>])</code></div></div><div class="note"><span class="tagno">109줄</span>이 글을 이미 봤는지 확인.</div></div>
+<div class="row" id="L110"><div class="code"><div class="ln"><span class="no">110</span><code>        <span class="k">if</span> cur <span class="k">is</span> <span class="k">None</span>:</code></div><div class="ln"><span class="no">111</span><code>            best[hit[<span class="s">&quot;post_id&quot;</span>]] = {**hit, <span class="s">&quot;chunks&quot;</span>: [hit[<span class="s">&quot;chunk&quot;</span>]]}</code></div></div><div class="note"><span class="tagno">110–111줄</span>처음 보는 글이면 결과를 복사해 저장하고 조각 리스트를 시작. 점수 순으로 오므로 이 점수가 그 글의 최고 점수입니다.</div></div>
+<div class="row" id="L112"><div class="code"><div class="ln"><span class="no">112</span><code>        <span class="k">else</span>:</code></div><div class="ln"><span class="no">113</span><code>            cur[<span class="s">&quot;chunks&quot;</span>].append(hit[<span class="s">&quot;chunk&quot;</span>])</code></div></div><div class="note"><span class="tagno">112–113줄</span>이미 본 글이면 조각만 추가. 나중에 context에 같이 넣습니다.</div></div>
+<div class="row" id="L114"><div class="code"><div class="ln"><span class="no">114</span><code>    <span class="k">return</span> <span class="b">sorted</span>(best.values(), key=<span class="k">lambda</span> h: -h[<span class="s">&quot;score&quot;</span>])[:k]</code></div></div><div class="note"><span class="tagno">114줄</span>글들을 점수 높은 순으로 정렬해 상위 5개.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">115</span><code> </code></div></div><div class="note"></div></div>
+<section class="sec" id="prompt"><h2>Gemini에게 주는 지시</h2><p>context만 근거로, 문장마다 [#id], 없으면 근거 부족.</p><div class="ex"><b>실제 값</b> 프롬프트는 지어내기 방지의 두 번째 겹입니다.</div></section>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">116</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L117"><div class="code"><div class="ln"><span class="no">117</span><code><span class="c"># ---------- 답변 ----------</span></code></div></div><div class="note"><span class="tagno">117줄</span>구역 구분 주석: 여기부터 답변 생성.</div></div>
+<div class="row" id="L118"><div class="code"><div class="ln"><span class="no">118</span><code>SYSTEM = <span class="s">&quot;&quot;&quot;너는 개발 학습 게시판의 AI 도우미다.</span></code></div></div><div class="note"><span class="tagno">118줄</span>system 프롬프트 시작. 역할을 정해 줍니다.</div></div>
+<div class="row" id="L119"><div class="code"><div class="ln"><span class="no">119</span><code><span class="s">반드시 아래 &lt;context&gt;의 게시글 내용만 근거로 한국어로 답한다.</span></code></div></div><div class="note"><span class="tagno">119줄</span>근거 제한(grounding): context 안의 내용만 쓰라고 지시.</div></div>
+<div class="row" id="L120"><div class="code"><div class="ln"><span class="no">120</span><code><span class="s">- 문장마다 근거가 된 게시글을 [#id] 형식으로 표시한다.</span></code></div></div><div class="note"><span class="tagno">120줄</span>출처 표기 강제: 문장마다 [#id].</div></div>
+<div class="row" id="L121"><div class="code"><div class="ln"><span class="no">121</span><code><span class="s">- context에 답이 없으면 지어내지 말고 &quot;게시판에 관련 근거가 부족합니다&quot;라고 답한다.</span></code></div></div><div class="note"><span class="tagno">121줄</span>지어내기 방지의 <b>두 번째 겹</b>: 답이 없으면 근거 부족이라고 말하게.</div></div>
+<div class="row" id="L122"><div class="code"><div class="ln"><span class="no">122</span><code><span class="s">- 5~8문장 이내로 간결하게.&quot;&quot;&quot;</span></code></div></div><div class="note"><span class="tagno">122줄</span>길이 제한.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">123</span><code> </code></div></div><div class="note"></div></div>
+<section class="sec" id="answer"><h2>근거 확인 → 답변</h2><p>0.16 미만이면 LLM 없이 근거 부족, 아니면 context를 만들어 Gemini에 보냅니다. 실패하면 검색 결과로 대신 답합니다.</p><div class="ex"><b>실제 값</b> "쿠버네티스 배포 방법" → 최고 0.147 &lt; 0.16 → LLM 호출 없이 근거 부족</div></section>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">124</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L125"><div class="code"><div class="ln"><span class="no">125</span><code><span class="k">def</span> ask(question, k=TOP_K):</code></div></div><div class="note"><span class="tagno">125줄</span><code>POST /api/rag/ask</code>가 부르는 함수.</div></div>
+<div class="row" id="L126"><div class="code"><div class="ln"><span class="no">126</span><code>    hits = search_posts(question, k)</code></div></div><div class="note"><span class="tagno">126줄</span>관련 글 상위 5개 검색.</div></div>
+<div class="row" id="L127"><div class="code"><div class="ln"><span class="no">127</span><code>    relevant = [h <span class="k">for</span> h <span class="k">in</span> hits <span class="k">if</span> h[<span class="s">&quot;score&quot;</span>] &gt;= MIN_SCORE]</code></div></div><div class="note"><span class="tagno">127줄</span>0.16 이상인 글만 남깁니다.</div></div>
+<div class="row" id="L128"><div class="code"><div class="ln"><span class="no">128</span><code>    sources = [{<span class="s">&quot;id&quot;</span>: h[<span class="s">&quot;post_id&quot;</span>], <span class="s">&quot;title&quot;</span>: h[<span class="s">&quot;title&quot;</span>], <span class="s">&quot;score&quot;</span>: h[<span class="s">&quot;score&quot;</span>]} <span class="k">for</span> h <span class="k">in</span> relevant]</code></div></div><div class="note"><span class="tagno">128줄</span>화면의 "참고 게시글" 목록용 데이터(id, 제목, 점수).</div></div>
+<div class="row" id="L129"><div class="code"><div class="ln"><span class="no">129</span><code>    <span class="k">if</span> <span class="k">not</span> relevant:</code></div><div class="ln"><span class="no">130</span><code>        <span class="k">return</span> {<span class="s">&quot;answer&quot;</span>: <span class="s">&quot;게시판에 이 질문과 관련된 근거가 부족합니다. 새 글로 질문해 보세요.&quot;</span>,</code></div><div class="ln"><span class="no">131</span><code>                <span class="s">&quot;sources&quot;</span>: [], <span class="s">&quot;insufficient&quot;</span>: <span class="k">True</span>,</code></div><div class="ln"><span class="no">132</span><code>                <span class="s">&quot;top_score&quot;</span>: hits[<span class="n">0</span>][<span class="s">&quot;score&quot;</span>] <span class="k">if</span> hits <span class="k">else</span> <span class="n">0</span>}</code></div></div><div class="note"><span class="tagno">129–132줄</span>남은 글이 하나도 없으면 <b>LLM을 부르지 않고</b> 바로 근거 부족으로 반환. 지어내기 방지의 <b>첫 번째 겹</b>. <code>top_score</code>는 얼마나 모자랐는지 보는 디버깅용.</div></div>
+<div class="row blank"><div class="code"><div class="ln"><span class="no">133</span><code> </code></div></div><div class="note"></div></div>
+<div class="row" id="L134"><div class="code"><div class="ln"><span class="no">134</span><code>    context = <span class="s">&quot;\n\n&quot;</span>.join(<span class="s">f&quot;</span><span class="s">&lt;post id=\&quot;</span>{h[<span class="s">&#x27;post_id&#x27;</span>]}<span class="s">\&quot;&gt;\n</span><span class="s">&quot;</span> + <span class="s">&quot;\n&quot;</span>.join(h[<span class="s">&quot;chunks&quot;</span>]) + <span class="s">&quot;\n&lt;/post&gt;&quot;</span></code></div><div class="ln"><span class="no">135</span><code>                          <span class="k">for</span> h <span class="k">in</span> relevant)</code></div></div><div class="note"><span class="tagno">134–135줄</span>글마다 조각들을 <code>&lt;post id="2"&gt;…&lt;/post&gt;</code>로 감싸 이어 붙입니다. Gemini가 어느 글 내용인지 구분하고 [#id]를 달 수 있게.</div></div>
+<div class="row" id="L136"><div class="code"><div class="ln"><span class="no">136</span><code>    <span class="k">try</span>:</code></div></div><div class="note"><span class="tagno">136줄</span>Gemini 호출은 실패할 수 있으니 감쌉니다.</div></div>
+<div class="row" id="L137"><div class="code"><div class="ln"><span class="no">137</span><code>        answer = llm.ask(SYSTEM, <span class="s">f&quot;</span><span class="s">&lt;context&gt;\n</span>{context}<span class="s">\n&lt;/context&gt;\n\n질문: </span>{question}<span class="s">&quot;</span>)</code></div></div><div class="note"><span class="tagno">137줄</span>지시(SYSTEM) + context + 질문을 보내고 답변 텍스트를 받습니다.</div></div>
+<div class="row" id="L138"><div class="code"><div class="ln"><span class="no">138</span><code>        mode = <span class="s">&quot;llm&quot;</span></code></div></div><div class="note"><span class="tagno">138줄</span>Gemini로 답했다는 표시.</div></div>
+<div class="row" id="L139"><div class="code"><div class="ln"><span class="no">139</span><code>    <span class="k">except</span> llm.LLMError <span class="k">as</span> e:</code></div></div><div class="note"><span class="tagno">139줄</span>키 없음, 하루 한도 초과 등으로 실패하면.</div></div>
+<div class="row" id="L140"><div class="code"><div class="ln"><span class="no">140</span><code>        answer = (<span class="s">&quot;(LLM 호출 실패: &quot;</span> + <span class="b">str</span>(e)[:<span class="n">120</span>] + <span class="s">&quot;)\n검색된 관련 게시글:\n&quot;</span> +</code></div><div class="ln"><span class="no">141</span><code>                  <span class="s">&quot;\n&quot;</span>.join(<span class="s">f&quot;</span><span class="s">- [#</span>{h[<span class="s">&#x27;post_id&#x27;</span>]}<span class="s">] </span>{h[<span class="s">&#x27;title&#x27;</span>]}<span class="s">&quot;</span> <span class="k">for</span> h <span class="k">in</span> relevant))</code></div></div><div class="note"><span class="tagno">140–141줄</span>실패 이유(120자까지)와 검색된 글 목록으로 대신 답합니다. 검색 결과는 살립니다.</div></div>
+<div class="row" id="L142"><div class="code"><div class="ln"><span class="no">142</span><code>        mode = <span class="s">&quot;fallback&quot;</span></code></div></div><div class="note"><span class="tagno">142줄</span>대체 답변이라는 표시.</div></div>
+<div class="row" id="L143"><div class="code"><div class="ln"><span class="no">143</span><code>    <span class="k">return</span> {<span class="s">&quot;answer&quot;</span>: answer, <span class="s">&quot;sources&quot;</span>: sources, <span class="s">&quot;insufficient&quot;</span>: <span class="k">False</span>, <span class="s">&quot;mode&quot;</span>: mode}</code></div></div><div class="note"><span class="tagno">143줄</span>답변, 참고 글, 근거 부족 여부, 모드를 반환 → 화면에 표시.</div></div>
+    <p class="foot" style="margin-top:24px">코드는 프로젝트의 rag.py를 그대로 읽어 만든 것입니다. rag.py를 고치면 이 페이지도 다시 만들어야 맞습니다.</p>
+  </div>
+</main>
+<script>
+{
+const body = document.getElementById("body"), hide = document.getElementById("hide");
+try { hide.checked = localStorage.getItem("rag-hide-notes") === "1"; } catch (e) {}
+const apply = () => body.classList.toggle("hide-notes", hide.checked);
+hide.onchange = () => { apply(); try { localStorage.setItem("rag-hide-notes", hide.checked ? "1" : "0"); } catch (e) {} };
+apply();
+}
+</script>
+</body>
+</html>

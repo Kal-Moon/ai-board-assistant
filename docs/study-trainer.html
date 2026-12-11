@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 게시판 학습 트레이너</title>
+<meta name="claude:search" content="AI 게시판 도우미 과제의 RAG, MCP, Agent 개념을 실제 코드로 익히는 학습 페이지. 요청이 분류, 검색, LLM, tool 실행을 거쳐 답변이 되는 경로를 한 단계씩 따라가고, 개념 카드와 퀴즈, 발표 예상 질문 카드로 스스로 점검한다. 남색 바탕의 노선도 같은 흐름도와 진도 막대가 있는 스터디 워크북.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;800&family=Red+Hat+Text:wght@400;600&family=Red+Hat+Mono&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday study: clear, encouraging, exact about the code
+   IDEA a transit line map of one request travelling through the app, plus a workbook
+   PICTURE the route: 질문 → 분류 → 검색 → Gemini → tool → 가드 → 답변, a token stepping along per scenario
+   COLOUR navy ground #0b1433, cyan #4fc1c6 RAG, yellow #f7e463 tool/MCP, red #e8452c agent guard, blue #3b4fd8
+   TYPE Red Hat Display 800 titles, Red Hat Text body, Red Hat Mono code
+   LAYOUT map band full width on top with step narration beside; below, sections stacked: concepts grid, quiz, flashcards, practice */
+:root{color-scheme:light dark;--bg:light-dark(#f4f6fb,#0b1433);--ink:light-dark(#0b1433,#eef1fa);--muted:light-dark(#4a5272,#a9b2d6);--panel:light-dark(#fff,#121d45);--line:light-dark(#d7dcec,#26336a);--navy:#0b1433;--rag:#4fc1c6;--tool:#f7e463;--agent:#e8452c;--blue:#3b4fd8}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+h1{font-size:clamp(30px,4.4vw,48px);font-weight:800;text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);font-weight:800;margin-bottom:6px}
+h3{font-size:19px;font-weight:800}
+p{margin:.4em 0}
+code,pre{font-family:"Red Hat Mono",ui-monospace,monospace;font-size:14px}
+code{overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--navy);color:#e6ebff;padding:12px 14px;border-radius:8px;margin:8px 0;line-height:1.5}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{background:var(--navy);color:#eef1fa}
+.hero .lead{color:#c3cbec;max-width:62ch;margin-top:10px}
+.meter{display:flex;align-items:center;gap:12px;margin-top:18px;flex-wrap:wrap}
+.meter .bar{flex:1 1 220px;height:10px;background:#26336a;border-radius:5px;overflow:hidden}
+.meter .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--rag),var(--tool),var(--agent));width:0;transition:width .4s}
+.meter b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.map{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;margin-top:22px;align-items:stretch}
+.fig{position:relative;min-height:300px;background:#101b46;border-radius:12px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.story{background:#101b46;border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+button{font:600 15px "Red Hat Text",sans-serif;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--blue)}
+button:focus-visible,summary:focus-visible{outline:3px solid var(--tool);outline-offset:2px}
+.hero button{background:#16245a;color:#eef1fa;border-color:#33428a}
+.hero button[aria-pressed=true]{background:var(--tool);color:var(--navy);border-color:var(--tool)}
+.step{font-size:17px;flex:1}
+.step small{display:block;color:#a9b2d6;font-size:14px;margin-bottom:4px}
+.step code{background:#1d2b66;padding:1px 5px;border-radius:4px}
+.nav{display:flex;gap:8px;align-items:center}
+.nav span{margin-left:auto;color:#a9b2d6;font-variant-numeric:tabular-nums;white-space:nowrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px;margin-top:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+.card .tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 8px;border-radius:10px;margin-bottom:8px;color:var(--navy)}
+.card ul{padding-left:1.1em;margin:.5em 0}
+.card li{margin:.25em 0}
+.ref{font-size:14px;color:var(--muted)}
+.say{border-left:4px solid var(--blue);padding:6px 10px;margin-top:10px;background:color-mix(in srgb,var(--blue) 8%,transparent);border-radius:0 6px 6px 0}
+.check{display:flex;gap:8px;align-items:center;margin-top:10px;font-weight:600;cursor:pointer;min-height:44px}
+.check input{width:20px;height:20px;accent-color:var(--blue)}
+.q{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-top:14px}
+.q .opts{display:grid;gap:8px;margin-top:10px}
+.q .opts button{text-align:left;font-weight:400}
+.q .opts button.right{background:color-mix(in srgb,var(--rag) 30%,var(--panel));border-color:var(--rag)}
+.q .opts button.wrong{background:color-mix(in srgb,var(--agent) 22%,var(--panel));border-color:var(--agent)}
+.q .why{margin-top:10px;color:var(--muted)}
+.score{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.score b{font-size:22px;font-variant-numeric:tabular-nums}
+.flash{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;margin-top:18px}
+.fc{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+.fc .ans{display:none;color:var(--ink);border-top:1px dashed var(--line);padding-top:8px}
+.fc.open .ans{display:block}
+.fc .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto}
+.fc.done{border-color:var(--rag)}
+.lab{counter-reset:n}
+.lab li{margin:12px 0}
+.copy{min-height:36px;padding:4px 10px;font-size:13px;float:right;margin:-2px 0 0 8px}
+.foot{color:var(--muted);font-size:14px}
+@media(max-width:760px){.map{grid-template-columns:minmax(0,1fr)}.fig{min-height:400px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header class="band hero">
+  <div class="wrap">
+    <h1>요청 하나가 RAG, MCP, Agent를 지나가는 길</h1>
+    <p class="lead">이번 주 과제 코드를 그대로 교재로 씁니다. 노선도에서 요청을 한 단계씩 따라가고, 개념 카드와 퀴즈, 발표 예상 질문으로 스스로 점검하세요. 진도는 이 브라우저에만 저장됩니다.</p>
+    <div class="meter"><div class="bar"><i id="meterBar"></i></div><b id="meterText">0%</b><button id="resetAll" type="button">진도 초기화</button></div>
+    <div class="map">
+      <div class="fig"><svg id="route" role="img" aria-label="요청 처리 노선도"></svg></div>
+      <div class="story">
+        <div class="tabs" id="scTabs"></div>
+        <div class="step" id="stepText"></div>
+        <div class="nav"><button id="prev" type="button">이전</button><button id="next" type="button">다음</button><span id="stepNo"></span></div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section class="band" id="concepts">
+  <div class="wrap">
+    <h2>개념 카드: 내 코드에서 직접 확인하기</h2>
+    <p class="foot">각 카드를 읽고, 파일을 열어 해당 함수를 찾은 뒤, "한 줄로 말하기"를 소리 내어 말해 보세요. 말할 수 있으면 체크합니다.</p>
+    <div class="grid" id="cards"></div>
+  </div>
+</section>
+
+<section class="band" id="quiz" style="background:color-mix(in srgb,var(--blue) 7%,var(--bg))">
+  <div class="wrap">
+    <h2>확인 퀴즈</h2>
+    <div class="score"><span>맞힌 문제</span><b id="qScore">0 / 0</b><button id="qReset" type="button">퀴즈 다시 풀기</button></div>
+    <div id="qList"></div>
+  </div>
+</section>
+
+<section class="band" id="present">
+  <div class="wrap">
+    <h2>발표 예상 질문: 먼저 말해 보고 답 확인</h2>
+    <p class="foot">목요일 13시, 4분 발표. 질문을 보고 30초 안에 답해 본 다음 모범 답안을 펼치세요.</p>
+    <div class="flash" id="flash"></div>
+  </div>
+</section>
+
+<section class="band" id="lab" style="background:color-mix(in srgb,var(--rag) 9%,var(--bg))">
+  <div class="wrap">
+    <h2>직접 바꿔 보는 실습</h2>
+    <p class="foot">값을 바꾸고 결과가 어떻게 달라지는지 보는 게 가장 빨리 이해하는 방법입니다. 실습이 끝나면 원래 값으로 되돌리세요. Gemini를 부르는 실습은 무료 한도를 쓰니 표시해 두었습니다.</p>
+    <ol class="lab" id="labs"></ol>
+  </div>
+</section>
+
+<footer class="band foot"><div class="wrap">수치와 코드는 이번 주 프로젝트 파일(<code>rag.py</code>, <code>mcp_tools.py</code>, <code>agent.py</code>, <code>llm.py</code>) 기준입니다. 코드를 바꾸면 이 페이지의 숫자도 달라질 수 있습니다.</div></footer>
+
+<script>
+{
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const KEY = "ai-board-trainer-v1";
+let save = {};
+try { save = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { save = {}; }
+const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) {} meter(); };
+save.cards ||= {}; save.quiz ||= {}; save.flash ||= {};
+
+// ---------- 노선도 ----------
+const STATIONS = [
+  {name: "질문", c: "#3b4fd8"}, {name: "분류", c: "#e8452c"}, {name: "검색", sub: "RAG", c: "#4fc1c6"},
+  {name: "Gemini", c: "#3b4fd8"}, {name: "tool 실행", sub: "MCP", c: "#f7e463"}, {name: "가드", c: "#e8452c"}, {name: "답변", c: "#4fc1c6"}];
+const SCEN = [
+  {id: "rag", label: "RAG 질문", steps: [
+    [0, "AI 도우미 화면에서 <b>RAG 질문</b>을 누르면 <code>POST /api/rag/ask</code>가 호출됩니다.", "app.py · rag_ask"],
+    [2, "질문을 TF-IDF 벡터로 바꾸고, 미리 만들어 둔 chunk 행렬과 곱해 코사인 유사도를 한 번에 구합니다. 상위 chunk를 게시글 단위로 묶습니다.", "rag.py · Index.search, search_posts"],
+    [2, "가장 높은 점수가 <code>MIN_SCORE = 0.16</code>보다 낮으면 여기서 멈추고 \"근거 부족\"으로 답합니다. LLM을 아예 부르지 않으니 지어낼 수 없습니다.", "rag.py · ask"],
+    [3, "통과한 글의 chunk를 <code>&lt;post id=\"..\"&gt;</code>로 감싸 context를 만들고, \"context에만 근거해 [#id]를 붙여라\"는 지시와 함께 Gemini에 보냅니다.", "rag.py · SYSTEM, llm.ask"],
+    [6, "답변과 참고 게시글(id, 제목, 유사도)이 화면에 나옵니다. Gemini가 실패하면 검색된 글 목록으로 대신 답합니다.", "static/app.js · aiView"]]},
+  {id: "check", label: "AI로 점검", steps: [
+    [0, "작성 화면의 초안(제목, 본문)이 <code>draft</code>로 <code>/api/agent/run</code>에 갑니다.", "app.py · agent_run"],
+    [1, "초안이 있으면 무조건 <code>duplicate_check</code> 유형입니다. 유형은 LLM이 아니라 코드의 키워드 규칙이 정합니다.", "agent.py · classify"],
+    [3, "유형별 지시(\"detect_duplicate → get_post → suggest_tags 순서로\")와 tool 5개의 설명·스키마를 붙여 Gemini를 부릅니다.", "agent.py · _system, run_llm"],
+    [4, "Gemini는 함수를 실행하지 않습니다. <code>function_call</code>로 \"detect_duplicate를 이 인자로\"라고 요청만 하고, 실행은 우리 코드가 합니다.", "agent.py · run_llm"],
+    [5, "실행 전에 가드를 지납니다. 같은 tool·같은 입력이면 <code>DUPLICATE_CALL</code>, 같은 tool 4번째면 <code>TOO_MANY_CALLS</code>, 입력이 스키마와 다르면 <code>INVALID_INPUT</code>.", "agent.py · Runner.call, mcp_tools.validate"],
+    [4, "검증을 통과하면 tool이 실행되고, 이름·입력·성공 여부·소요 시간이 <code>tool_logs</code>에 남습니다. 결과는 <code>function_response</code>로 Gemini에 돌아갑니다.", "mcp_tools.py · call_tool"],
+    [3, "Gemini가 결과를 보고 다음 tool(get_post, suggest_tags)을 고릅니다. 이 반복은 최대 6번이고, 넘으면 tool 없이 마무리하게 합니다.", "agent.py · MAX_STEPS"],
+    [6, "중복 가능성, 관련 글, 새 글/댓글 제안, 개선된 제목, 추천 태그와 사용한 tool 목록이 나오고, 모든 단계가 <code>agent_logs</code>에 저장됩니다.", "agent.py · run"]]},
+  {id: "fail", label: "한도 초과일 때", steps: [
+    [0, "\"이번 주 많이 나온 주제를 알려줘\" 요청이 들어옵니다.", "app.py · agent_run"],
+    [1, "\"이번 주\"가 들어 있어 <code>weekly_report</code>로 분류됩니다.", "agent.py · RULES"],
+    [3, "Gemini 무료 등급 하루 한도를 넘으면 429 오류가 납니다. SDK가 몇 번 기다렸다 재시도한 뒤에도 실패하면 <code>LLMError</code>가 됩니다.", "llm.py · generate"],
+    [5, "Agent는 멈추지 않고 fallback으로 갑니다. 유형별로 정해 둔 순서대로 같은 tool을 직접 부릅니다.", "agent.py · run_fallback"],
+    [4, "<code>search_posts(date_from=7일 전, limit=50)</code>가 이번 주 글과 태그 빈도(<code>tag_counts</code>)를 돌려줍니다.", "mcp_tools.py · search_posts"],
+    [6, "답변 첫 줄에 \"LLM을 사용할 수 없어 규칙 기반으로 처리했습니다\"와 이유가 붙습니다. 실패를 숨기지 않는 것도 요구사항입니다.", "agent.py · run"]]}];
+let sc = 0, st = 0;
+const svg = document.getElementById("route");
+const draw = () => {
+  const W = svg.clientWidth, H = svg.clientHeight; if (!W || !H) return;
+  const vertical = W < 520, n = STATIONS.length, s = SCEN[sc], cur = s.steps[st][0];
+  const visited = new Set(s.steps.slice(0, st + 1).map(x => x[0]));
+  const pad = vertical ? 40 : 56;
+  const pos = i => vertical ? [W * 0.3, pad + i * (H - 2 * pad) / (n - 1)] : [pad + i * (W - 2 * pad) / (n - 1), H * 0.5];
+  let o = "";
+  const [x0, y0] = pos(0), [x1, y1] = pos(n - 1);
+  o += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="#26336a" stroke-width="12" stroke-linecap="round"/>`;
+  const order = s.steps.slice(0, st + 1).map(x => x[0]);
+  for (let i = 1; i < order.length; i++) {
+    const [a, b] = [pos(order[i - 1]), pos(order[i])];
+    const bend = vertical ? `M${a[0]},${a[1]} C${a[0] - 60},${a[1]} ${b[0] - 60},${b[1]} ${b[0]},${b[1]}` : `M${a[0]},${a[1]} C${a[0]},${a[1] - 70} ${b[0]},${b[1] - 70} ${b[0]},${b[1]}`;
+    o += `<path d="${bend}" fill="none" stroke="#f7e463" stroke-width="3" stroke-dasharray="6 6" opacity=".75"/>`;
+  }
+  STATIONS.forEach((t, i) => {
+    const [x, y] = pos(i), on = visited.has(i), r = i === cur ? 20 : 14;
+    o += `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="#0b1433"/><circle cx="${x}" cy="${y}" r="${r}" fill="${on ? t.c : "#1d2b66"}" stroke="${on ? "#fff" : "#3a4a8c"}" stroke-width="3"/>`;
+    const lx = vertical ? x + 36 : x, ly = vertical ? y + 5 : y + 46;
+    o += `<text x="${lx}" y="${ly}" text-anchor="${vertical ? "start" : "middle"}" fill="${on ? "#eef1fa" : "#8590bd"}" font-family="Red Hat Display" font-weight="800" font-size="15">${esc(t.name)}</text>`;
+    if (t.sub) o += `<text x="${lx}" y="${ly + 18}" text-anchor="${vertical ? "start" : "middle"}" fill="${t.c}" font-size="13" font-family="Red Hat Text">${t.sub}</text>`;
+  });
+  const [tx, ty] = pos(cur);
+  o += `<circle cx="${tx}" cy="${ty}" r="7" fill="#0b1433"/>`;
+  svg.innerHTML = o;
+};
+const ro = new ResizeObserver(draw); ro.observe(svg);
+const showStep = () => {
+  const s = SCEN[sc], [, text, ref] = s.steps[st];
+  document.getElementById("stepText").innerHTML = `<small>${esc(ref)}</small>${text}`;
+  document.getElementById("stepNo").textContent = `${st + 1} / ${s.steps.length}`;
+  document.getElementById("prev").disabled = st === 0;
+  document.getElementById("next").disabled = st === s.steps.length - 1;
+  document.querySelectorAll("#scTabs button").forEach((b, i) => b.setAttribute("aria-pressed", i === sc));
+  draw();
+};
+document.getElementById("scTabs").innerHTML = SCEN.map((s, i) => `<button type="button" data-i="${i}">${s.label}</button>`).join("");
+document.getElementById("scTabs").onclick = e => { const b = e.target.closest("button"); if (b) { sc = +b.dataset.i; st = 0; showStep(); } };
+document.getElementById("prev").onclick = () => { if (st > 0) { st--; showStep(); } };
+document.getElementById("next").onclick = () => { if (st < SCEN[sc].steps.length - 1) { st++; showStep(); } };
+
+// ---------- 개념 카드 ----------
+const CARDS = [
+  {id: "rag", tag: "RAG", c: "#4fc1c6", t: "RAG: 찾아서 근거로 붙이기",
+   b: ["LLM은 우리 게시판을 모릅니다. 관련 글을 <b>우리가 찾아서</b> 프롬프트에 넣어 줍니다.", "게시글 → 문서(제목+태그+본문+댓글) → 300자 chunk(60자 겹침) → 벡터 → 상위 5개.", "점수가 0.16 미만이면 LLM을 부르지 않고 \"근거 부족\"."],
+   ref: "rag.py · post_to_document, chunk_text, ask",
+   code: `def chunk_text(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):\n    if len(text) <= size:\n        return [text]\n    chunks, start = [], 0\n    while start < len(text):\n        chunks.append(text[start:start + size])\n        if start + size >= len(text):\n            break\n        start += size - overlap   # 60자 겹치게 다음 시작점\n    return chunks`,
+   say: "RAG는 질문과 비슷한 글을 먼저 검색해서, 그 글만 근거로 LLM이 답하게 하는 방식입니다."},
+  {id: "emb", tag: "임베딩", c: "#4fc1c6", t: "임베딩과 코사인 유사도",
+   b: ["텍스트를 숫자 벡터로 바꾸고, 두 벡터의 방향이 얼마나 같은지(코사인)로 비슷함을 잽니다.", "여기서는 TF-IDF: 한글 2글자 조각과 단어가 얼마나 자주, 얼마나 드물게 나오는지로 벡터를 만듭니다.", "한계: 글자가 겹쳐야 찾습니다. \"문맥 교환\"과 \"컨텍스트 스위칭\"은 못 잇습니다."],
+   ref: "rag.py · tokens, Index.embed, Index.search",
+   code: `# 벡터를 미리 길이 1로 맞춰 두면, 내적이 곧 코사인 유사도\nscores = self.matrix @ self.embed(query)\norder = np.argsort(-scores)[:k]`,
+   say: "벡터 길이를 1로 맞춰 두면 행렬 곱 한 번으로 모든 chunk와의 코사인 유사도가 나옵니다."},
+  {id: "tool", tag: "Tool 호출", c: "#f7e463", t: "Function calling: LLM은 요청만 한다",
+   b: ["LLM에게 tool의 이름, 설명, 입력 스키마를 줍니다. 설명이 LLM이 tool을 고르는 근거입니다.", "LLM은 <code>function_call</code>(이름 + JSON 인자)만 돌려주고, <b>실행은 우리 코드</b>가 합니다.", "결과를 <code>function_response</code>로 돌려주면 LLM이 다음 행동을 정합니다."],
+   ref: "mcp_tools.py · TOOLS · agent.py · run_llm",
+   code: `calls = [p.function_call for p in llm.parts_of(resp) if p.function_call]\nfor c in calls:\n    out = r.call(c.name, _plain(dict(c.args or {})))   # 실행은 우리가\n    results.append(types.Part.from_function_response(\n        name=c.name, response=out, id=c.id))`,
+   say: "LLM은 어떤 함수를 어떤 인자로 부를지 정할 뿐이고, 실제 실행과 검증은 애플리케이션 코드가 합니다."},
+  {id: "mcp", tag: "MCP", c: "#f7e463", t: "MCP: tool을 표준 서버로 떼어 내기",
+   b: ["function calling은 모델 API 기능, MCP는 tool을 <b>별도 서버</b>로 노출하는 공통 규약입니다.", "한 번 만든 tool을 Claude Desktop, IDE, 내 Agent 어디서든 같은 방식으로 씁니다.", "stdio 방식은 stdout으로 통신하므로 로그는 stderr로 보내야 연결이 안 깨집니다."],
+   ref: "mcp_server.py · tests/mcp_client.py",
+   code: `@mcp.tool()\ndef get_post(post_id: int) -> str:\n    """게시글 ID로 본문, 태그, 댓글 전체를 조회한다."""\n    return _run("get_post", post_id=post_id)\n# 타입 힌트와 docstring이 클라이언트에 보이는 스키마·설명이 된다`,
+   say: "MCP는 tool을 서버로 분리해 어떤 클라이언트든 붙여 쓰게 하는 표준이고, 이 프로젝트에서는 Agent와 MCP 서버가 같은 call_tool을 공유합니다."},
+  {id: "valid", tag: "MCP", c: "#f7e463", t: "검증, 오류 응답, 호출 로그",
+   b: ["LLM이 만든 입력은 믿지 않습니다. 실제로 Gemini가 <code>16</code>을 <code>16.0</code>으로 보냈습니다.", "오류는 항상 <code>{ok:false, error:{code, message}}</code> 형식. 그래야 LLM이 실패 이유를 읽고 대처합니다.", "모든 호출이 <code>call_tool</code> 한 곳을 지나며 <code>tool_logs</code>에 남습니다."],
+   ref: "mcp_tools.py · validate, call_tool",
+   code: `except ToolError as e:\n    out = {"ok": False, "error": {"code": e.code, "message": e.message}}\nexcept Exception as e:   # tool 내부 버그도 이유를 돌려준다\n    out = {"ok": False, "error": {"code": "INTERNAL_ERROR", "message": ...}}\ndb.log_tool(name, args, out["ok"], out, ms)`,
+   say: "tool은 한 입구에서 입력을 검증하고, 실패도 정해진 형식으로 돌려주며, 모든 호출을 기록합니다."},
+  {id: "agent", tag: "Agent", c: "#e8452c", t: "Agent: LLM이 고르고 코드가 통제한다",
+   b: ["루프: LLM 호출 → tool 요청 → 실행 → 결과 전달 → 반복 → 최종 답변.", "가드는 코드 책임: 최대 6회 반복, 같은 호출 차단, 같은 tool 최대 3회, 실패 이유 반영, 단계별 로그.", "분류는 키워드 규칙(코드), tool 선택은 LLM. 어디까지 LLM에게 맡겼는지 설명할 수 있어야 합니다."],
+   ref: "agent.py · Runner.call, run_llm, run",
+   code: `key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))\nif key in self.seen:            # 같은 tool + 같은 입력\n    out = {... "DUPLICATE_CALL" ...}\nelif self.count.get(name, 0) >= MAX_SAME_TOOL:\n    out = {... "TOO_MANY_CALLS" ...}\nelse:\n    out = mcp_tools.call_tool(name, args)`,
+   say: "무한 반복은 프롬프트로 부탁하지 않고, 같은 입력의 재호출과 반복 횟수를 코드에서 막았습니다."},
+  {id: "ops", tag: "실전", c: "#3b4fd8", t: "키, 한도, fallback",
+   b: ["API 키는 <code>.env</code>에 두고 <code>.gitignore</code>로 제외합니다. 커밋 전에 <code>git status</code> 확인.", "Gemini 무료 등급은 모델별 <b>하루 한도</b>가 있습니다(<code>gemini-3.5-flash</code>는 20회). 오류의 <code>QuotaFailure</code>를 읽어야 원인을 압니다.", "LLM이 실패해도 서비스는 멈추지 않게: 규칙 기반 fallback과 실패 표시."],
+   ref: "llm.py · generate · agent.py · run_fallback",
+   code: `try:\n    answer, mode = run_llm(request, intent, post_id, r), "llm"\nexcept llm.LLMError as e:\n    answer = "> LLM을 사용할 수 없어 규칙 기반으로 처리했습니다 ..."\n    answer += run_fallback(request, intent, draft, post_id, r)`,
+   say: "외부 LLM은 언제든 실패할 수 있으니, 실패를 숨기지 않고 표시하면서 같은 tool로 최소한의 답을 주게 했습니다."}];
+document.getElementById("cards").innerHTML = CARDS.map(k => `<article class="card">
+  <span class="tag" style="background:${k.c}">${k.tag}</span><h3>${k.t}</h3>
+  <ul>${k.b.map(x => `<li>${x}</li>`).join("")}</ul>
+  <div class="ref">${esc(k.ref)}</div><pre><code>${esc(k.code)}</code></pre>
+  <div class="say"><b>한 줄로 말하기</b><br>${esc(k.say)}</div>
+  <label class="check"><input type="checkbox" data-card="${k.id}" ${save.cards[k.id] ? "checked" : ""}> 설명할 수 있다</label></article>`).join("");
+document.getElementById("cards").onchange = e => { const c = e.target.dataset.card; if (c) { save.cards[c] = e.target.checked; persist(); } };
+
+// ---------- 퀴즈 ----------
+const QUIZ = [
+  ["RAG에서 \"쿠버네티스 배포 방법\" 질문에 근거 부족이라고 답한 직접적인 이유는?", ["프롬프트에 모르면 모른다고 하라고 써서", "최고 유사도 0.147이 MIN_SCORE 0.16보다 낮아 LLM을 부르지 않아서", "Gemini가 쿠버네티스를 몰라서", "chunk가 너무 작아서"], 1, "rag.ask는 점수가 기준 미만이면 LLM 호출 전에 바로 반환합니다. 프롬프트만으로는 지어내기를 완전히 막지 못합니다."],
+  ["chunk를 나눌 때 overlap(겹침)을 두는 이유는?", ["저장 공간을 줄이려고", "chunk 경계에서 문장이 잘려 맥락이 끊기는 것을 줄이려고", "검색 속도를 높이려고", "LLM 토큰을 아끼려고"], 1, "300자로 자르면 문장이 중간에 끊길 수 있어서 앞 chunk와 60자를 겹칩니다."],
+  ["각 chunk 앞에 \"[#id] 제목\"을 붙이는 이유는?", ["보기 좋게 하려고", "잘린 chunk만 봐도 어느 글인지 알고 출처를 표시할 수 있게", "임베딩 차원을 늘리려고", "중복 chunk를 지우려고"], 1, "본문 중간이 잘린 chunk는 제목이 없으면 무슨 글인지 알 수 없습니다. 출처 [#id] 표기에도 쓰입니다."],
+  ["TF-IDF 검색이 잘 못하는 경우는?", ["같은 단어가 여러 번 나오는 글", "뜻은 같지만 글자가 다른 표현(동의어)", "짧은 질문", "영어 단어가 섞인 질문"], 1, "TF-IDF는 토큰이 겹쳐야 점수가 납니다. 의미 기반 임베딩 모델을 쓰면 개선됩니다."],
+  ["한국어에서 단어 대신 글자 2-gram을 쓰는 이유는?", ["\"스레드와\", \"스레드는\"처럼 조사가 붙어 같은 단어가 다른 토큰이 되기 때문", "한글은 띄어쓰기가 없어서", "속도가 빨라서", "LLM이 2-gram만 이해해서"], 0, "조사 때문에 단어 단위로는 매칭이 안 됩니다. \"스레\", \"레드\" 같은 조각은 공통으로 남습니다."],
+  ["Function calling에서 tool을 실제로 실행하는 주체는?", ["LLM 서버", "우리 애플리케이션 코드", "MCP 클라이언트 앱", "브라우저"], 1, "LLM은 function_call로 이름과 인자만 돌려줍니다. 실행, 검증, 로그는 우리 코드 책임입니다."],
+  ["MCP와 function calling의 관계로 가장 맞는 것은?", ["완전히 같은 것", "MCP는 tool을 별도 서버로 노출해 여러 클라이언트가 재사용하게 하는 표준", "MCP는 임베딩 형식", "function calling은 MCP의 일부 기능"], 1, "function calling은 모델 API 기능이고, MCP는 tool 서버와 클라이언트 사이의 규약입니다."],
+  ["stdio MCP 서버에서 print를 stdout에 하면 안 되는 이유는?", ["느려서", "stdout이 MCP 메시지 통신 통로라 프로토콜이 깨져서", "한글이 깨져서", "로그가 저장되지 않아서"], 1, "그래서 call_tool의 로그는 stderr로 보냅니다."],
+  ["Gemini가 post_id를 16.0으로 보냈을 때 생긴 일은?", ["정상 동작", "입력 검증에서 INVALID_INPUT으로 거절됨", "서버가 죽음", "16번 대신 1번 글을 조회"], 1, "integer 스키마는 float를 허용하지 않습니다. 그래서 Agent가 정수형 float를 int로 바꾼 뒤 tool을 부릅니다."],
+  ["Agent가 같은 tool을 같은 입력으로 다시 부르면?", ["그대로 다시 실행", "실행하지 않고 DUPLICATE_CALL 오류를 돌려줌", "Agent가 종료됨", "LLM에게 재시도를 요청"], 1, "Runner.seen에 (tool, 정렬된 입력 JSON)을 기록해 두고 막습니다. 무한 반복 방지의 핵심입니다."],
+  ["반복이 MAX_STEPS(6)에 도달하면?", ["오류를 내고 끝", "tool 호출 모드를 NONE으로 하고 지금까지 결과로 최종 답변 작성", "처음부터 다시", "fallback으로 전환"], 1, "답 없이 끝나는 것을 막기 위해 tool 없이 한 번 더 호출해 마무리합니다."],
+  ["\"AI로 점검\"에서 요청 유형을 정하는 것은?", ["Gemini", "코드의 키워드 규칙 (초안이 있으면 duplicate_check)", "사용자가 직접 선택", "RAG 점수"], 1, "classify는 규칙 기반입니다. tool 선택만 LLM에게 맡긴 구조입니다."],
+  ["429 RESOURCE_EXHAUSTED가 계속 났던 진짜 원인은?", ["분당 한도", "모델별 하루 요청 한도(무료 등급)", "API 키 오류", "네트워크 장애"], 1, "오류 상세의 QuotaFailure에 GenerateRequestsPerDay가 적혀 있었습니다. 재시도로는 해결되지 않습니다."],
+  ["자체 테스트(tests/test_tools.py)를 LLM 없이 돌리는 이유로 맞지 않는 것은?", ["무료 한도를 아끼려고", "LLM 결과는 매번 달라 assert로 검사하기 어려워서", "LLM 없이도 검증·로그·가드는 검사할 수 있어서", "LLM 코드가 테스트에 필요 없어서 지워도 되니까"], 3, "LLM 코드는 필요합니다. 결정적인 부분(검증, 가드, 분류)과 비결정적인 부분(LLM 답변)을 나눠 검사하는 것입니다."]];
+const qList = document.getElementById("qList");
+const renderQuiz = () => {
+  qList.innerHTML = QUIZ.map(([q, opts, a, why], i) => {
+    const pick = save.quiz[i];
+    return `<div class="q"><b>${i + 1}. ${esc(q)}</b><div class="opts">${opts.map((o, j) => {
+      const cls = pick === undefined ? "" : j === a ? "right" : j === pick ? "wrong" : "";
+      return `<button type="button" class="${cls}" data-q="${i}" data-o="${j}" ${pick !== undefined ? "disabled" : ""}>${esc(o)}</button>`;
+    }).join("")}</div>${pick !== undefined ? `<div class="why">${pick === a ? "정답. " : "오답. "}${esc(why)}</div>` : ""}</div>`;
+  }).join("");
+  const done = Object.keys(save.quiz).length, right = QUIZ.filter((x, i) => save.quiz[i] === x[2]).length;
+  document.getElementById("qScore").textContent = `${right} / ${done}  (전체 ${QUIZ.length}문제)`;
+};
+qList.onclick = e => { const b = e.target.closest("button[data-q]"); if (b) { save.quiz[b.dataset.q] = +b.dataset.o; persist(); renderQuiz(); } };
+document.getElementById("qReset").onclick = () => { save.quiz = {}; persist(); renderQuiz(); };
+
+// ---------- 발표 예상 질문 ----------
+const FLASH = [
+  ["왜 진짜 임베딩 모델 대신 TF-IDF를 썼나요?", "API 무료 한도를 RAG 답변과 Agent에 쓰고, 임베딩·코사인 유사도 원리를 직접 구현해 보려고 했습니다. 한국어는 조사 때문에 글자 2-gram을 썼고, 동의어를 못 잡는 한계는 README에 적었습니다. 개선안은 다국어 임베딩 모델과 벡터 DB입니다."],
+  ["LLM이 지어내는 건 어떻게 막았나요?", "두 겹입니다. 유사도가 0.16 미만이면 LLM을 아예 부르지 않고 근거 부족으로 답하고, 부를 때는 context에 있는 내용만 쓰고 문장마다 [#id] 출처를 달라고 지시합니다. 임계값은 관련·무관 질문의 실제 점수를 찍어 보고 정했습니다."],
+  ["MCP와 function calling은 뭐가 다른가요?", "function calling은 모델 API가 tool 호출을 요청하는 기능이고, MCP는 그 tool을 독립 서버로 노출하는 표준입니다. 이 프로젝트는 tool 본체를 call_tool 하나에 두고, MCP 서버와 Gemini Agent가 같은 함수, 같은 검증, 같은 로그를 공유합니다."],
+  ["Agent의 무한 반복은 어떻게 막았나요?", "코드에서 막았습니다. 같은 tool과 같은 입력은 실행하지 않고 DUPLICATE_CALL을 돌려주고, 같은 tool은 3번까지, 전체 반복은 6번까지입니다. 한도에 닿으면 tool 없이 지금까지 결과로 마무리합니다."],
+  ["tool이 실패하면 어떻게 되나요?", "오류를 {ok:false, error:{code, message}} 형식으로 LLM에게 돌려줘 다른 방법을 찾게 하고, 최종 답변 아래 '실패한 tool'로 이유를 붙입니다. LLM 자체가 실패하면 규칙 기반 fallback으로 같은 tool을 부르고 그 사실을 첫 줄에 표시합니다."],
+  ["요청 유형 분류는 왜 LLM이 아니라 키워드 규칙인가요?", "결정적이고 테스트 가능하며 호출 비용이 없기 때문입니다. 대신 표현이 다르면 qa로 떨어지는 한계가 있지만, tool 선택은 LLM이 하니 대부분 복구됩니다. 개선안은 LLM 분류입니다."],
+  ["가장 어려웠던 점은?", "무료 API 한도였습니다. 429를 분당 한도로 보고 재시도만 넣었는데, 오류 상세의 QuotaFailure를 읽고 하루 한도임을 알았습니다. 한도가 따로 잡히는 lite 모델로 바꾸고, 자체 테스트는 LLM 없이 돌게 했습니다."],
+  ["이번 주에 배운 핵심 한 가지는?", "LLM 앱의 품질은 LLM보다 그 주변 코드가 결정한다는 점입니다. RAG는 검색이, Agent는 가드레일이, tool은 검증과 오류 형식이 결과를 좌우했습니다."]];
+const flash = document.getElementById("flash");
+const renderFlash = () => {
+  flash.innerHTML = FLASH.map(([q, a], i) => `<div class="fc ${save.flash[i] ? "done" : ""}" id="fc${i}">
+    <b>${esc(q)}</b><div class="ans">${esc(a)}</div>
+    <div class="row"><button type="button" data-open="${i}">답 보기</button><button type="button" data-done="${i}">${save.flash[i] ? "말할 수 있음 ✓" : "말할 수 있음"}</button></div></div>`).join("");
+};
+flash.onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.open) { const c = document.getElementById("fc" + b.dataset.open); c.classList.toggle("open"); b.textContent = c.classList.contains("open") ? "답 숨기기" : "답 보기"; }
+  if (b.dataset.done) { const i = b.dataset.done; save.flash[i] = !save.flash[i]; persist(); renderFlash(); }
+};
+
+// ---------- 실습 ----------
+const LABS = [
+  ["chunk 크기 바꿔 보기", "rag.py의 <code>CHUNK_SIZE</code>를 100으로 바꾸고 chunk 수와 검색 점수 변화를 봅니다. (LLM 사용 안 함)", `python -c "import rag; rag.rebuild(); print(len(rag.index().chunks)); print([(h['post_id'], h['score']) for h in rag.search_posts('문맥 교환 비용', 3)])"`],
+  ["근거 부족 기준 체험", "무관한 질문과 관련 질문의 점수를 비교해 <code>MIN_SCORE = 0.16</code>이 왜 그 값인지 확인합니다. (LLM 사용 안 함)", `python -c "import rag; [print(q, rag.search_posts(q, 1)[0]['score']) for q in ['쿠버네티스 배포 방법', '김치찌개 끓이는 법', '다익스트라 음수 간선']]"`],
+  ["tool 오류 응답 보기", "잘못된 입력을 넣어 검증과 오류 형식을 확인하고, <code>/api/logs/tool</code>에 로그가 남는지 봅니다. (LLM 사용 안 함)", `python -c "import mcp_tools as m; print(m.call_tool('get_post', {'post_id': '1'})); print(m.call_tool('search_posts', {'date_from': '12월 1일'}))"`],
+  ["MCP 프로토콜로 호출", "실제 MCP 클라이언트가 서버를 띄워 tool 목록을 받고 호출하는 과정을 봅니다. (LLM 사용 안 함)", `python tests/mcp_client.py`],
+  ["가드 테스트", "반복 차단, 횟수 제한, 분류가 assert로 검사되는 것을 봅니다. (LLM 사용 안 함)", `python tests/test_tools.py`],
+  ["Agent 실행 과정 읽기", "웹에서 Agent를 한 번 실행한 뒤 단계 로그를 읽어 Gemini가 어떤 순서로 tool을 골랐는지 확인합니다. (Gemini 한도 사용)", `python -c "import db, json; l = db.recent_logs('agent_logs', 1)[0]; [print(s) for s in json.loads(l['steps'])]"`]];
+document.getElementById("labs").innerHTML = LABS.map(([t, d, cmd]) => `<li><b>${esc(t)}</b><p>${d}</p><pre><button type="button" class="copy">복사</button><code>${esc(cmd)}</code></pre></li>`).join("");
+document.getElementById("labs").onclick = async e => {
+  const b = e.target.closest(".copy"); if (!b) return;
+  try { await navigator.clipboard.writeText(b.nextElementSibling.textContent); b.textContent = "복사됨"; } catch (err) { b.textContent = "직접 선택해 복사"; }
+  setTimeout(() => (b.textContent = "복사"), 1500);
+};
+
+// ---------- 진도 ----------
+function meter() {
+  const total = CARDS.length + QUIZ.length + FLASH.length;
+  const done = Object.values(save.cards).filter(Boolean).length + QUIZ.filter((x, i) => save.quiz[i] === x[2]).length + Object.values(save.flash).filter(Boolean).length;
+  const pct = Math.round(done / total * 100);
+  document.getElementById("meterBar").style.width = pct + "%";
+  document.getElementById("meterText").textContent = `${pct}%  (${done}/${total})`;
+}
+document.getElementById("resetAll").onclick = () => { save = {cards: {}, quiz: {}, flash: {}}; persist(); renderQuiz(); renderFlash(); document.querySelectorAll("[data-card]").forEach(c => (c.checked = false)); };
+renderQuiz(); renderFlash(); showStep(); meter();
+}
+</script>
+</body>
+</html>

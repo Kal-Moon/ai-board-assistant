@@ -1,0 +1,603 @@
+[
+  {
+    "title": "프로세스와 스레드 차이가 뭔가요?",
+    "body": "프로세스는 독립된 메모리 공간을 갖고 스레드는 같은 프로세스 안에서 코드, 데이터, 힙을 공유한다고 배웠습니다. 그런데 스택은 왜 스레드마다 따로 있는지, 그리고 실제로 어떤 상황에서 멀티프로세스 대신 멀티스레드를 쓰는지 궁금합니다.",
+    "author": "student01",
+    "tags": [
+      "운영체제",
+      "프로세스",
+      "스레드"
+    ],
+    "created_at": "2026-11-20T10:00:00",
+    "comments": [
+      {
+        "author": "student02",
+        "body": "스레드마다 실행 흐름(함수 호출 기록)이 다르니 스택은 따로 있어야 합니다. 힙과 전역 변수는 공유돼요.",
+        "created_at": "2026-11-20T10:30:00"
+      },
+      {
+        "author": "coach_kim",
+        "body": "웹 서버처럼 요청마다 가벼운 작업을 동시에 처리할 땐 스레드, 격리가 중요하면 프로세스를 씁니다.",
+        "created_at": "2026-11-20T11:00:00"
+      }
+    ]
+  },
+  {
+    "title": "문맥 교환(context switch) 비용은 정확히 무엇인가요?",
+    "body": "문맥 교환이 비싸다고 하는데 정확히 어떤 비용이 드는지 모르겠습니다. 레지스터 저장/복원만 하면 되는 거 아닌가요? 프로세스 간 문맥 교환과 스레드 간 문맥 교환의 비용 차이도 궁금합니다.",
+    "author": "student03",
+    "tags": [
+      "운영체제",
+      "문맥교환",
+      "스레드"
+    ],
+    "created_at": "2026-11-22T14:00:00",
+    "comments": [
+      {
+        "author": "student05",
+        "body": "레지스터 저장/복원 외에도 TLB flush, 캐시 미스가 큰 비용입니다. 프로세스 전환은 주소 공간이 바뀌어서 TLB를 비워야 해요.",
+        "created_at": "2026-11-22T15:00:00"
+      },
+      {
+        "author": "coach_lee",
+        "body": "같은 프로세스의 스레드끼리는 페이지 테이블이 같아서 TLB flush가 없으니 상대적으로 싸다고 보면 됩니다.",
+        "created_at": "2026-11-22T16:00:00"
+      }
+    ]
+  },
+  {
+    "title": "멀티스레드에서 race condition 디버깅 팁",
+    "body": "pintos에서 race condition 때문에 테스트가 가끔 실패합니다. 재현이 잘 안 되는데 어떻게 디버깅하셨나요?",
+    "author": "student07",
+    "tags": [
+      "운영체제",
+      "pintos",
+      "동기화"
+    ],
+    "created_at": "2026-11-25T21:00:00",
+    "comments": [
+      {
+        "author": "student01",
+        "body": "공유 변수 접근 지점을 전부 찾아서 lock으로 감쌌는지 체크리스트를 만들었어요.",
+        "created_at": "2026-11-25T21:30:00"
+      }
+    ]
+  },
+  {
+    "title": "세마포어와 뮤텍스의 차이",
+    "body": "세마포어는 카운터, 뮤텍스는 소유권이 있는 락이라고 이해했는데 맞나요? 바이너리 세마포어와 뮤텍스는 같은 건가요?",
+    "author": "student04",
+    "tags": [
+      "운영체제",
+      "동기화",
+      "세마포어"
+    ],
+    "created_at": "2026-11-26T09:00:00",
+    "comments": [
+      {
+        "author": "coach_kim",
+        "body": "바이너리 세마포어는 소유권 개념이 없어서 다른 스레드가 up 할 수 있습니다. 뮤텍스는 잠근 스레드만 풀 수 있어요.",
+        "created_at": "2026-11-26T10:00:00"
+      }
+    ]
+  },
+  {
+    "title": "가상 메모리와 페이지 폴트 흐름 정리",
+    "body": "페이지 폴트가 나면 커널이 디스크에서 페이지를 읽어 프레임에 올리고 페이지 테이블을 갱신한 뒤 명령을 재실행합니다. pintos project 3에서 lazy loading을 구현하면서 이 흐름을 정리했습니다. 스왑 아웃 시에는 victim 선택 정책(clock 알고리즘)을 썼습니다.",
+    "author": "student06",
+    "tags": [
+      "운영체제",
+      "가상메모리",
+      "pintos"
+    ],
+    "created_at": "2026-11-28T20:00:00",
+    "comments": []
+  },
+  {
+    "title": "TCP 3-way handshake는 왜 3번인가요?",
+    "body": "2번이면 안 되는 이유가 궁금합니다. 양쪽 모두 시퀀스 번호를 확인해야 해서라고 들었는데 정확히 이해가 안 됩니다.",
+    "author": "student08",
+    "tags": [
+      "네트워크",
+      "TCP"
+    ],
+    "created_at": "2026-11-21T13:00:00",
+    "comments": [
+      {
+        "author": "student03",
+        "body": "클라이언트와 서버 각자의 초기 시퀀스 번호를 상대가 확인(ACK)해야 하니 SYN, SYN-ACK, ACK 세 번이 최소입니다.",
+        "created_at": "2026-11-21T14:00:00"
+      }
+    ]
+  },
+  {
+    "title": "HTTP keep-alive와 소켓 재사용",
+    "body": "웹 프록시 과제에서 keep-alive를 지원하려면 소켓을 언제 닫아야 하나요?",
+    "author": "student09",
+    "tags": [
+      "네트워크",
+      "HTTP",
+      "프록시"
+    ],
+    "created_at": "2026-11-23T19:00:00",
+    "comments": [
+      {
+        "author": "coach_lee",
+        "body": "Content-Length나 chunked 인코딩으로 응답 끝을 판단하고, 타임아웃 동안 다음 요청이 없으면 닫으면 됩니다.",
+        "created_at": "2026-11-23T20:00:00"
+      }
+    ]
+  },
+  {
+    "title": "select, poll, epoll 비교",
+    "body": "동시 접속을 처리하는 방법으로 멀티스레드 대신 I/O 멀티플렉싱을 쓸 수 있다고 하는데, select와 epoll의 차이와 언제 무엇을 쓰는지 궁금합니다.",
+    "author": "student10",
+    "tags": [
+      "네트워크",
+      "IO멀티플렉싱",
+      "epoll"
+    ],
+    "created_at": "2026-11-27T11:00:00",
+    "comments": [
+      {
+        "author": "student08",
+        "body": "select는 매번 fd 집합을 전부 검사(O(n))하고 epoll은 준비된 fd만 돌려줘서 접속이 많을 때 유리합니다.",
+        "created_at": "2026-11-27T12:00:00"
+      }
+    ]
+  },
+  {
+    "title": "DNS 조회 과정 정리",
+    "body": "브라우저에 주소를 입력하면 로컬 캐시, 리졸버, 루트, TLD, 권한 있는 네임서버 순으로 조회합니다. 정리한 내용 공유합니다.",
+    "author": "student02",
+    "tags": [
+      "네트워크",
+      "DNS"
+    ],
+    "created_at": "2026-11-29T10:00:00",
+    "comments": []
+  },
+  {
+    "title": "다익스트라에서 우선순위 큐를 쓰는 이유",
+    "body": "다익스트라 알고리즘을 배열로 구현하면 O(V^2)인데 힙을 쓰면 O(E log V)가 됩니다. 음수 간선이 있으면 왜 안 되는지도 궁금합니다.",
+    "author": "student11",
+    "tags": [
+      "알고리즘",
+      "그래프",
+      "다익스트라"
+    ],
+    "created_at": "2026-11-20T16:00:00",
+    "comments": [
+      {
+        "author": "student12",
+        "body": "이미 확정한 최단거리가 음수 간선 때문에 나중에 더 줄어들 수 있어서 그리디 가정이 깨집니다. 벨만-포드를 쓰세요.",
+        "created_at": "2026-11-20T17:00:00"
+      }
+    ]
+  },
+  {
+    "title": "DP 점화식 세우는 요령",
+    "body": "DP 문제를 보면 점화식이 안 떠오릅니다. 상태 정의를 어떻게 시작하시나요?",
+    "author": "student12",
+    "tags": [
+      "알고리즘",
+      "DP"
+    ],
+    "created_at": "2026-11-24T22:00:00",
+    "comments": [
+      {
+        "author": "coach_kim",
+        "body": "'i번째까지 봤을 때의 최적값'처럼 작은 문제를 정의하고 마지막 선택을 기준으로 나눠 보세요.",
+        "created_at": "2026-11-25T09:00:00"
+      },
+      {
+        "author": "student04",
+        "body": "작은 입력으로 손으로 표를 채워 보면 규칙이 보입니다.",
+        "created_at": "2026-11-25T10:00:00"
+      }
+    ]
+  },
+  {
+    "title": "BFS와 DFS 언제 무엇을 쓰나요?",
+    "body": "최단 거리(가중치 없음)는 BFS, 경로 탐색이나 백트래킹은 DFS라고 정리했는데 예외가 있을까요?",
+    "author": "student13",
+    "tags": [
+      "알고리즘",
+      "그래프",
+      "BFS"
+    ],
+    "created_at": "2026-12-08T10:00:00",
+    "comments": [
+      {
+        "author": "student11",
+        "body": "DFS는 재귀 깊이 제한에 걸릴 수 있어서 파이썬에선 sys.setrecursionlimit이나 스택으로 바꾸는 걸 추천합니다.",
+        "created_at": "2026-12-08T11:00:00"
+      }
+    ]
+  },
+  {
+    "title": "이분 탐색 경계 조건 실수 줄이기",
+    "body": "lo, hi를 어떻게 잡아야 무한 루프가 안 생기는지 매번 헷갈립니다. lower_bound 기준으로 템플릿을 정리해 봤습니다.",
+    "author": "student05",
+    "tags": [
+      "알고리즘",
+      "이분탐색"
+    ],
+    "created_at": "2026-12-09T09:00:00",
+    "comments": []
+  },
+  {
+    "title": "RAG에서 chunk size는 어떻게 정하나요?",
+    "body": "문서를 나눌 때 chunk size와 overlap 기준이 궁금합니다. 너무 작으면 문맥이 끊기고 너무 크면 검색 정확도가 떨어진다고 하던데 실무에서는 어떻게 정하나요?",
+    "author": "student01",
+    "tags": [
+      "RAG",
+      "embedding",
+      "chunking"
+    ],
+    "created_at": "2026-12-07T09:30:00",
+    "comments": [
+      {
+        "author": "student02",
+        "body": "문서 종류에 따라 다르지만 overlap을 조금 두면 맥락 보존에 도움이 됩니다.",
+        "created_at": "2026-12-07T10:00:00"
+      },
+      {
+        "author": "coach_lee",
+        "body": "질문 몇 개로 검색 결과를 직접 확인하며 300~800자 사이에서 조정해 보세요.",
+        "created_at": "2026-12-07T11:00:00"
+      }
+    ]
+  },
+  {
+    "title": "임베딩 없이 TF-IDF로 RAG 해도 되나요?",
+    "body": "API 비용 때문에 임베딩 모델 대신 TF-IDF 벡터와 코사인 유사도로 검색하려고 합니다. 한국어에서도 괜찮을까요?",
+    "author": "student14",
+    "tags": [
+      "RAG",
+      "embedding",
+      "TF-IDF"
+    ],
+    "created_at": "2026-12-08T15:00:00",
+    "comments": [
+      {
+        "author": "student06",
+        "body": "한국어는 조사 때문에 단어 단위보다 글자 2-gram이 잘 맞았어요.",
+        "created_at": "2026-12-08T16:00:00"
+      },
+      {
+        "author": "coach_kim",
+        "body": "의미가 비슷하지만 단어가 다른 질문(동의어)은 놓칩니다. 한계점으로 README에 적어 두세요.",
+        "created_at": "2026-12-08T17:00:00"
+      }
+    ]
+  },
+  {
+    "title": "MCP가 정확히 뭔가요? 그냥 function calling 아닌가요?",
+    "body": "MCP(Model Context Protocol)가 tool을 표준화한 프로토콜이라는데, OpenAI function calling이나 Claude tool use와 무엇이 다른지 궁금합니다.",
+    "author": "student15",
+    "tags": [
+      "MCP",
+      "tool",
+      "LLM"
+    ],
+    "created_at": "2026-12-09T13:00:00",
+    "comments": [
+      {
+        "author": "student14",
+        "body": "function calling은 모델 API의 기능이고, MCP는 그 tool을 서버로 분리해서 어떤 클라이언트든 붙일 수 있게 한 규약이에요.",
+        "created_at": "2026-12-09T14:00:00"
+      },
+      {
+        "author": "student09",
+        "body": "그럼 결국 같은 거 아닌가요? 굳이 서버를 따로 띄울 이유를 모르겠습니다.",
+        "created_at": "2026-12-09T14:30:00"
+      },
+      {
+        "author": "student14",
+        "body": "한 번 만든 tool을 Claude Desktop, IDE, 내 Agent에서 재사용할 수 있다는 게 핵심입니다.",
+        "created_at": "2026-12-09T15:00:00"
+      }
+    ]
+  },
+  {
+    "title": "Agent 무한 루프 막는 방법",
+    "body": "Agent가 같은 tool을 계속 호출하면서 끝나지 않는 문제가 있습니다. 최대 반복 횟수 말고 다른 방법이 있을까요?",
+    "author": "student16",
+    "tags": [
+      "Agent",
+      "LLM",
+      "tool"
+    ],
+    "created_at": "2026-12-10T10:00:00",
+    "comments": [
+      {
+        "author": "coach_lee",
+        "body": "같은 tool + 같은 입력 조합을 기록해 두고 다시 오면 실행하지 말고 '이미 호출함' 결과를 돌려주세요.",
+        "created_at": "2026-12-10T11:00:00"
+      }
+    ]
+  },
+  {
+    "title": "프롬프트에 출처 표시 강제하기",
+    "body": "RAG 답변에 [#3] 같은 출처를 꼭 붙이게 하고 싶은데 가끔 빠집니다. 프롬프트를 어떻게 쓰셨나요?",
+    "author": "student17",
+    "tags": [
+      "RAG",
+      "프롬프트",
+      "LLM"
+    ],
+    "created_at": "2026-12-10T14:00:00",
+    "comments": []
+  },
+  {
+    "title": "LLM 응답 JSON 파싱이 자꾸 깨져요",
+    "body": "LLM에게 JSON으로 답하라고 했는데 앞뒤에 설명이 붙어서 json.loads가 실패합니다.",
+    "author": "student18",
+    "tags": [
+      "LLM",
+      "프롬프트",
+      "파이썬"
+    ],
+    "created_at": "2026-12-11T09:00:00",
+    "comments": [
+      {
+        "author": "student16",
+        "body": "응답에서 첫 '{'부터 마지막 '}'까지만 잘라서 파싱하거나 tool use / structured output을 쓰세요.",
+        "created_at": "2026-12-11T09:30:00"
+      }
+    ]
+  },
+  {
+    "title": "malloc lab 회고: implicit에서 segregated list까지",
+    "body": "malloc lab을 implicit free list로 시작해서 explicit, segregated free list까지 개선했습니다. 처음엔 점수가 50점대였는데 first-fit을 best-fit으로 바꾸고 free 블록 병합(coalescing) 버그를 고치니 80점대까지 올라갔습니다. 가장 오래 걸린 건 포인터 산술에서 블록 크기 단위를 헷갈린 부분이었습니다. GET_SIZE 매크로가 바이트 단위를 반환하는데 word 단위로 더해서 힙이 깨지는 버그를 사흘 동안 잡았습니다. 다음에는 처음부터 힙 체커(mm_check)를 먼저 만들고 시작할 것 같습니다. realloc은 다음 블록이 free이고 크기가 충분하면 제자리에서 확장하도록 했더니 utilization이 크게 올랐습니다.",
+    "author": "student06",
+    "tags": [
+      "프로젝트회고",
+      "malloc",
+      "C"
+    ],
+    "created_at": "2026-11-21T22:00:00",
+    "comments": [
+      {
+        "author": "student07",
+        "body": "힙 체커 먼저 만드는 거 진짜 공감합니다.",
+        "created_at": "2026-11-22T09:00:00"
+      }
+    ]
+  },
+  {
+    "title": "웹 프록시 과제 회고",
+    "body": "tiny 서버와 프록시를 구현하며 소켓, HTTP 파싱, 캐시를 다뤘습니다. 동시성은 스레드로 처리했고 캐시는 LRU로 구현했습니다. 가장 어려웠던 건 바이너리 응답을 문자열 함수로 처리해서 이미지가 깨지는 버그였습니다.",
+    "author": "student09",
+    "tags": [
+      "프로젝트회고",
+      "네트워크",
+      "프록시"
+    ],
+    "created_at": "2026-11-30T21:00:00",
+    "comments": []
+  },
+  {
+    "title": "pintos project 2 회고: 시스템 콜",
+    "body": "유저 프로그램에서 시스템 콜을 구현하며 유저 포인터 검증이 가장 중요하다는 걸 배웠습니다. 잘못된 포인터로 커널이 죽는 테스트가 많았고, fork 구현 시 부모가 자식의 복제 완료를 세마포어로 기다리게 했습니다.",
+    "author": "student04",
+    "tags": [
+      "프로젝트회고",
+      "pintos",
+      "시스템콜"
+    ],
+    "created_at": "2026-12-01T20:00:00",
+    "comments": [
+      {
+        "author": "student13",
+        "body": "fork에서 세마포어로 기다리는 부분 저도 많이 막혔어요.",
+        "created_at": "2026-12-01T21:00:00"
+      }
+    ]
+  },
+  {
+    "title": "탭 vs 스페이스, 팀 컨벤션 정할 때 싸웠습니다",
+    "body": "팀 프로젝트에서 코드 컨벤션을 정하다가 들여쓰기 문제로 회의가 길어졌습니다. 다들 어떻게 정하셨나요?",
+    "author": "student19",
+    "tags": [
+      "협업",
+      "컨벤션"
+    ],
+    "created_at": "2026-12-09T20:00:00",
+    "comments": [
+      {
+        "author": "student20",
+        "body": "스페이스가 무조건 맞죠. 탭 쓰는 사람은 코드 리뷰 안 해줍니다.",
+        "created_at": "2026-12-09T20:10:00"
+      },
+      {
+        "author": "student21",
+        "body": "그건 너무 공격적인데요? 탭이 접근성 면에서 더 낫다는 의견도 많습니다.",
+        "created_at": "2026-12-09T20:20:00"
+      },
+      {
+        "author": "student20",
+        "body": "접근성 핑계 대지 마세요. 그냥 고집 아닌가요?",
+        "created_at": "2026-12-09T20:30:00"
+      },
+      {
+        "author": "coach_kim",
+        "body": "포매터(black, prettier)에 맡기고 논쟁은 끝내는 걸 추천합니다. 서로 존중해 주세요.",
+        "created_at": "2026-12-09T21:00:00"
+      }
+    ]
+  },
+  {
+    "title": "코드 리뷰에서 기분 상하지 않게 말하는 법",
+    "body": "PR 리뷰 코멘트를 남길 때 지적이 공격적으로 느껴질까 봐 걱정됩니다. 좋은 표현 팁이 있을까요?",
+    "author": "student22",
+    "tags": [
+      "협업",
+      "코드리뷰"
+    ],
+    "created_at": "2026-12-10T19:00:00",
+    "comments": [
+      {
+        "author": "student19",
+        "body": "'이렇게 하면 어떨까요?'처럼 제안형으로 쓰고 이유를 함께 적어요.",
+        "created_at": "2026-12-10T19:30:00"
+      }
+    ]
+  },
+  {
+    "title": "Git rebase와 merge 언제 쓰나요?",
+    "body": "팀 리포에서 개인 branch를 main에 합칠 때 rebase를 쓰라는 사람과 merge를 쓰라는 사람이 있어 헷갈립니다.",
+    "author": "student23",
+    "tags": [
+      "협업",
+      "git"
+    ],
+    "created_at": "2026-12-08T13:00:00",
+    "comments": [
+      {
+        "author": "student22",
+        "body": "공유된 브랜치는 rebase 하지 말고, 내 로컬 브랜치를 최신 main 위로 올릴 때만 rebase 합니다.",
+        "created_at": "2026-12-08T14:00:00"
+      }
+    ]
+  },
+  {
+    "title": "Flask에서 CORS 오류 해결",
+    "body": "프론트를 다른 포트에서 띄웠더니 fetch 요청이 CORS 오류로 막힙니다.",
+    "author": "student24",
+    "tags": [
+      "Flask",
+      "웹",
+      "CORS"
+    ],
+    "created_at": "2026-12-07T16:00:00",
+    "comments": [
+      {
+        "author": "student18",
+        "body": "Flask에서 정적 파일까지 같이 서빙하면 같은 origin이라 CORS 문제가 사라집니다.",
+        "created_at": "2026-12-07T17:00:00"
+      }
+    ]
+  },
+  {
+    "title": "fetch로 POST 할 때 JSON이 안 넘어가요",
+    "body": "fetch로 body에 객체를 넣었는데 Flask에서 request.get_json()이 None입니다.",
+    "author": "student25",
+    "tags": [
+      "웹",
+      "JavaScript",
+      "Flask"
+    ],
+    "created_at": "2026-12-08T18:00:00",
+    "comments": [
+      {
+        "author": "student24",
+        "body": "headers에 Content-Type: application/json을 넣고 body는 JSON.stringify 하세요.",
+        "created_at": "2026-12-08T18:20:00"
+      }
+    ]
+  },
+  {
+    "title": "SQLite와 MongoDB 중 뭘 쓸까요?",
+    "body": "이번 주 게시판 과제 DB를 고민 중입니다. 설치 없이 바로 쓰려면 SQLite가 편할 것 같은데 태그 같은 배열 필드는 어떻게 저장하나요?",
+    "author": "student26",
+    "tags": [
+      "DB",
+      "SQLite",
+      "MongoDB"
+    ],
+    "created_at": "2026-12-07T12:00:00",
+    "comments": [
+      {
+        "author": "student23",
+        "body": "tags, post_tags 테이블로 정규화하면 됩니다. 간단히 하려면 JSON 문자열로 저장해도 돼요.",
+        "created_at": "2026-12-07T12:30:00"
+      }
+    ]
+  },
+  {
+    "title": "스레드 문맥 교환이 프로세스보다 빠른 이유",
+    "body": "스레드 간 전환이 프로세스 간 전환보다 빠르다고 하는데, 메모리 공유 때문인가요? 캐시와 TLB 관점에서 설명해 주실 분 있나요?",
+    "author": "student27",
+    "tags": [
+      "운영체제",
+      "문맥교환",
+      "프로세스"
+    ],
+    "created_at": "2026-12-10T09:00:00",
+    "comments": [
+      {
+        "author": "student03",
+        "body": "제가 예전에 올린 문맥 교환 비용 글에 답변이 잘 달려 있어요. 핵심은 주소 공간이 같아서 TLB flush가 없다는 점입니다.",
+        "created_at": "2026-12-10T09:30:00"
+      }
+    ]
+  },
+  {
+    "title": "CPU 스케줄링: MLFQ 구현 질문",
+    "body": "pintos에서 MLFQS를 구현할 때 고정소수점 연산은 왜 필요한가요? recent_cpu 계산이 계속 틀립니다.",
+    "author": "student28",
+    "tags": [
+      "운영체제",
+      "스케줄링",
+      "pintos"
+    ],
+    "created_at": "2026-11-24T19:00:00",
+    "comments": [
+      {
+        "author": "student06",
+        "body": "커널에서 부동소수점을 쓰지 않기 때문에 17.14 고정소수점으로 계산합니다. 곱셈 순서 때문에 오버플로가 자주 나요.",
+        "created_at": "2026-11-24T20:00:00"
+      }
+    ]
+  },
+  {
+    "title": "이번 주 AI 과제 진도 공유",
+    "body": "게시판 CRUD는 끝났고 RAG 검색을 붙이는 중입니다. 다들 Agent는 어떤 구조로 만드시나요?",
+    "author": "student29",
+    "tags": [
+      "Agent",
+      "RAG",
+      "회고"
+    ],
+    "created_at": "2026-12-11T10:00:00",
+    "comments": [
+      {
+        "author": "student16",
+        "body": "요청 유형을 먼저 분류하고, LLM tool use 루프에 최대 반복 횟수를 걸었습니다.",
+        "created_at": "2026-12-11T10:30:00"
+      }
+    ]
+  },
+  {
+    "title": "해시 테이블 충돌 해결 방법",
+    "body": "체이닝과 오픈 어드레싱의 장단점이 궁금합니다. 파이썬 dict는 어떤 방식을 쓰나요?",
+    "author": "student30",
+    "tags": [
+      "알고리즘",
+      "자료구조",
+      "해시"
+    ],
+    "created_at": "2026-11-26T15:00:00",
+    "comments": [
+      {
+        "author": "student12",
+        "body": "파이썬 dict는 오픈 어드레싱(랜덤 프로빙 변형)을 씁니다.",
+        "created_at": "2026-11-26T16:00:00"
+      }
+    ]
+  },
+  {
+    "title": "레드블랙 트리 삽입 케이스 정리",
+    "body": "RB 트리 삽입 후 균형을 맞추는 세 가지 케이스(삼촌이 빨강, 꺾인 모양, 일자 모양)를 그림과 함께 정리했습니다.",
+    "author": "student31",
+    "tags": [
+      "알고리즘",
+      "자료구조",
+      "RB트리"
+    ],
+    "created_at": "2026-11-19T18:00:00",
+    "comments": []
+  }
+]

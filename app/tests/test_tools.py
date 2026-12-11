@@ -1,0 +1,74 @@
+"""MCP tool / RAG / Agent 자체 점검. 실행: python app/tests/test_tools.py  (임시 DB 사용, LLM 없어도 통과)"""
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ["BOARD_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["GEMINI_API_KEY"] = ""  # LLM 없이(fallback 경로) 검사: 무료 한도를 쓰지 않도록
+
+import agent  # noqa: E402
+import db  # noqa: E402
+import mcp_tools  # noqa: E402
+import rag  # noqa: E402
+import seed  # noqa: E402
+
+seed.seed()
+rag.rebuild()
+call = mcp_tools.call_tool
+
+# RAG: chunk 분할과 검색
+assert len(rag.chunk_text("가" * 700)) == 3
+assert rag.search_posts("프로세스와 스레드 차이")[0]["post_id"] == 1
+assert rag.ask("김치찌개 맛있게 끓이는 법")["insufficient"] is True
+
+# tool 성공
+assert call("get_post", {"post_id": 1})["result"]["title"].startswith("프로세스")
+assert call("search_posts", {"tag": "pintos", "limit": 10})["result"]["count"] == 4
+week = call("search_posts", {"date_from": "2026-12-07", "date_to": "2026-12-11", "limit": 50})["result"]
+assert week["count"] > 5 and "RAG" in week["tag_counts"]
+dup = call("detect_duplicate", {"title": "프로세스와 스레드 차이, 문맥 교환 비용이 헷갈립니다"})["result"]
+assert dup["duplicate_level"] == "high" and dup["similar_posts"][0]["id"] in (1, 2, 29)
+assert "운영체제" in call("suggest_tags", {"title": "스레드 문맥 교환 비용"})["result"]["tags"]
+
+# 입력 검증 / 오류 응답
+for name, args, code in [
+    ("get_post", {}, "INVALID_INPUT"),
+    ("get_post", {"post_id": "1"}, "INVALID_INPUT"),
+    ("get_post", {"post_id": 0}, "INVALID_INPUT"),
+    ("get_post", {"post_id": 9999}, "NOT_FOUND"),
+    ("search_posts", {"date_from": "12월 1일"}, "INVALID_INPUT"),
+    ("search_posts", {"limit": 500}, "INVALID_INPUT"),
+    ("search_posts", {"evil": 1}, "INVALID_INPUT"),
+    ("no_such_tool", {}, "UNKNOWN_TOOL"),
+]:
+    out = call(name, args)
+    assert out == {"ok": False, "error": {"code": code, "message": out["error"]["message"]}}, (name, args, out)
+
+# 호출 로그
+logs = db.recent_logs("tool_logs", 100)
+assert len(logs) == 13 and any(not log["ok"] for log in logs)
+
+# Agent 가드: 같은 tool+입력 반복 차단, 같은 tool 횟수 제한
+r = agent.Runner()
+assert r.call("get_post", {"post_id": 1})["ok"]
+assert r.call("get_post", {"post_id": 1})["error"]["code"] == "DUPLICATE_CALL"
+r.call("get_post", {"post_id": 2}); r.call("get_post", {"post_id": 3})
+assert r.call("get_post", {"post_id": 4})["error"]["code"] == "TOO_MANY_CALLS"
+assert r.tools_used == ["get_post"]
+
+# Agent 분류
+assert agent.classify("이 질문을 새 글로 올려도 될까?") == "duplicate_check"
+assert agent.classify("제목과 태그를 추천해줘") == "writing_help"
+assert agent.classify("이 게시글 댓글 흐름을 정리해줘") == "thread_summary"
+assert agent.classify("논쟁이 심한 댓글이 있는지 봐줘") == "moderation"
+assert agent.classify("이번 주 많이 나온 주제를 알려줘") == "weekly_report"
+assert agent.classify("프로세스와 스레드 차이를 설명한 글을 찾아줘") == "qa"
+assert agent.find_post_id("#16 게시글 요약") == 16 and agent.find_post_id("3번 글") == 3
+
+# Agent 실행 (LLM 실패 시 fallback 경로) — 결과 형식과 로그 저장
+res = agent.run("", draft={"title": "문맥 교환 비용", "body": "프로세스와 스레드 차이를 공부했는데 문맥 교환 비용이 헷갈립니다."})
+assert res["tools_used"] and "사용한 tool" in res["answer"] and res["log_id"]
+assert db.recent_logs("agent_logs", 1)[0]["id"] == res["log_id"]
+
+print("all tests passed")

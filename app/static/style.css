@@ -1,0 +1,33 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, "Malgun Gothic", sans-serif; background: #f6f7f9; color: #1d2330; line-height: 1.55; }
+header { display: flex; align-items: center; justify-content: space-between; padding: 12px 24px; background: #1d2330; }
+header a { color: #fff; text-decoration: none; margin-left: 18px; }
+header .logo { font-weight: 700; margin-left: 0; }
+main { max-width: 860px; margin: 24px auto; padding: 0 16px; }
+h1 { font-size: 1.4rem; margin: 0 0 16px; }
+.card { background: #fff; border: 1px solid #e3e6eb; border-radius: 8px; padding: 16px 20px; margin-bottom: 12px; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e3e6eb; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eef0f3; font-size: .95rem; }
+th { background: #fafbfc; font-weight: 600; }
+td a { color: #1d2330; font-weight: 500; }
+.tag { display: inline-block; background: #e8f0fe; color: #1a4fb4; border-radius: 10px; padding: 1px 8px; margin: 1px 2px; font-size: .8rem; }
+.meta { color: #5d6675; font-size: .85rem; }
+.body { white-space: pre-wrap; }
+.comment { border-top: 1px solid #eef0f3; padding: 8px 0; }
+label { display: block; font-weight: 600; margin: 12px 0 4px; }
+input, textarea { width: 100%; padding: 8px 10px; border: 1px solid #c9ced6; border-radius: 6px; font: inherit; }
+textarea { min-height: 140px; }
+button { padding: 8px 16px; border: 0; border-radius: 6px; background: #2457c5; color: #fff; font: inherit; cursor: pointer; margin-top: 12px; margin-right: 6px; }
+button.secondary { background: #5d6675; }
+button:disabled { opacity: .55; cursor: wait; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #f2b705; outline-offset: 2px; }
+.ai { background: #f3f7ff; border-color: #c8d8fb; }
+.ai h2 { font-size: 1.05rem; margin: 14px 0 4px; }
+.ai h3 { font-size: 1rem; margin: 12px 0 4px; }
+.answer { white-space: normal; }
+.answer p { margin: 6px 0; }
+.sources li { margin: 3px 0; }
+details { margin-top: 10px; font-size: .85rem; }
+pre { white-space: pre-wrap; background: #fff; border: 1px solid #e3e6eb; padding: 8px; border-radius: 6px; max-height: 320px; overflow: auto; }
+.error { color: #b3261e; }
+.examples button { background: #e8edf5; color: #1d2330; font-size: .85rem; padding: 4px 10px; }

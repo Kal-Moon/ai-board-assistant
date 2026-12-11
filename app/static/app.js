@@ -1,0 +1,154 @@
+// 해시 라우팅 SPA: #/ 목록, #/post/:id 상세, #/new 작성, #/ai AI 도우미
+const app = document.getElementById("app");
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const tags = (ts) => ts.map((t) => `<span class="tag">${esc(t)}</span>`).join("");
+const day = (s) => s.replace("T", " ").slice(0, 16);
+
+// 최소 마크다운: 이스케이프 후 제목/굵게/목록/[#id] 링크만 변환
+function md(text) {
+  return esc(text).split("\n").map((line) => {
+    line = line.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+               .replace(/\[#(\d+)\]/g, '<a href="#/post/$1">[#$1]</a>');
+    if (line.startsWith("### ")) return `<h3>${line.slice(4)}</h3>`;
+    if (line.startsWith("## ")) return `<h2>${line.slice(3)}</h2>`;
+    if (/^\s*[-*] /.test(line)) return `<p>• ${line.replace(/^\s*[-*] /, "")}</p>`;
+    if (line.startsWith("&gt; ")) return `<p class="meta">${line.slice(5)}</p>`;
+    return line.trim() ? `<p>${line}</p>` : "";
+  }).join("");
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+async function busy(button, fn) {
+  const label = button.textContent;
+  button.disabled = true; button.textContent = "처리 중…";
+  try { await fn(); } finally { button.disabled = false; button.textContent = label; }
+}
+
+function agentResult(r) {
+  return `<div class="card ai">
+    <div class="meta">요청 유형: <strong>${esc(r.intent_desc)}</strong> · 모드: ${esc(r.mode)} · 로그 #${r.log_id}</div>
+    <div class="answer">${md(r.answer)}</div>
+    <details><summary>Agent 실행 과정 (${r.steps.length} 단계)</summary><pre>${esc(JSON.stringify(r.steps, null, 2))}</pre></details>
+  </div>`;
+}
+
+// ---------- 화면 ----------
+async function listView() {
+  const posts = await api("/api/posts");
+  app.innerHTML = `<h1>게시글 목록 (${posts.length})</h1>
+    <table><thead><tr><th>제목</th><th>작성자</th><th>태그</th><th>작성일</th></tr></thead><tbody>
+    ${posts.map((p) => `<tr>
+      <td><a href="#/post/${p.id}">${esc(p.title)}</a> <span class="meta">[${p.comment_count}]</span></td>
+      <td>${esc(p.author)}</td><td>${tags(p.tags)}</td><td class="meta">${day(p.created_at)}</td></tr>`).join("")}
+    </tbody></table>`;
+}
+
+async function postView(id) {
+  const p = await api(`/api/posts/${id}`);
+  app.innerHTML = `<div class="card">
+      <h1>${esc(p.title)}</h1>
+      <div class="meta">#${p.id} · ${esc(p.author)} · ${day(p.created_at)}</div>
+      <div>${tags(p.tags)}</div>
+      <p class="body">${esc(p.body)}</p>
+      <button id="summarize">AI 요약</button>
+      <div id="summary"></div>
+    </div>
+    <div class="card">
+      <h2>댓글 ${p.comments.length}</h2>
+      ${p.comments.map((c) => `<div class="comment"><strong>${esc(c.author)}</strong> <span class="meta">${day(c.created_at)}</span><div class="body">${esc(c.body)}</div></div>`).join("")}
+      <form id="cform">
+        <label for="cauthor">작성자</label><input id="cauthor" required maxlength="50">
+        <label for="cbody">댓글</label><textarea id="cbody" required maxlength="2000" style="min-height:70px"></textarea>
+        <button>댓글 등록</button>
+      </form>
+    </div>`;
+  document.getElementById("summarize").onclick = (e) => busy(e.target, async () => {
+    const out = await api(`/api/posts/${id}/summary`, {});
+    document.getElementById("summary").innerHTML = out.ok
+      ? `<div class="card ai"><div class="answer">${md(out.result.summary)}</div><div class="meta">tool: summarize_thread · ${esc(out.result.mode)}</div></div>`
+      : `<p class="error">${esc(out.error.message)}</p>`;
+  });
+  document.getElementById("cform").onsubmit = async (e) => {
+    e.preventDefault();
+    await api(`/api/posts/${id}/comments`, { author: cauthor.value, body: cbody.value });
+    postView(id);
+  };
+}
+
+function newView() {
+  app.innerHTML = `<h1>게시글 작성</h1>
+    <form id="pform" class="card">
+      <label for="title">제목</label><input id="title" required maxlength="200">
+      <label for="author">작성자</label><input id="author" required maxlength="50">
+      <label for="tagsInput">태그 (쉼표로 구분)</label><input id="tagsInput" placeholder="운영체제, 스레드">
+      <label for="body">본문</label><textarea id="body" required></textarea>
+      <button type="button" id="check" class="secondary">AI로 점검</button>
+      <button>저장</button>
+      <p id="perr" class="error"></p>
+    </form>
+    <div id="checkResult"></div>`;
+  document.getElementById("check").onclick = (e) => busy(e.target, async () => {
+    if (!title.value.trim() && !body.value.trim()) { perr.textContent = "제목이나 본문을 먼저 입력하세요."; return; }
+    perr.textContent = "";
+    const r = await api("/api/agent/run", { request: "", draft: { title: title.value, body: body.value } });
+    checkResult.innerHTML = agentResult(r);
+  }).catch((err) => (perr.textContent = err.message));
+  document.getElementById("pform").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const p = await api("/api/posts", { title: title.value, author: author.value, body: body.value, tags: tagsInput.value.split(",") });
+      location.hash = `#/post/${p.id}`;
+    } catch (err) { perr.textContent = err.message; }
+  };
+}
+
+function aiView() {
+  const examples = ["프로세스와 스레드 차이를 설명한 글을 찾아줘", "이번 주 많이 나온 주제를 알려줘",
+    "논쟁이 심한 댓글이 있는지 봐줘", "#16 게시글 댓글 흐름을 정리해줘", "쿠버네티스 배포 방법 알려줘"];
+  app.innerHTML = `<h1>AI 도우미</h1>
+    <div class="card">
+      <label for="q">질문 또는 요청</label>
+      <textarea id="q" style="min-height:80px"></textarea>
+      <div class="examples">${examples.map((x) => `<button type="button">${esc(x)}</button>`).join("")}</div>
+      <button id="ask">RAG 질문</button>
+      <button id="run" class="secondary">Agent 실행</button>
+      <p id="qerr" class="error"></p>
+    </div>
+    <div id="result"></div>`;
+  app.querySelectorAll(".examples button").forEach((b) => (b.onclick = () => (q.value = b.textContent)));
+  const guard = (fn) => (e) => busy(e.target, fn).catch((err) => (qerr.textContent = err.message));
+  document.getElementById("ask").onclick = guard(async () => {
+    qerr.textContent = "";
+    const r = await api("/api/rag/ask", { question: q.value });
+    result.innerHTML = `<div class="card ai"><div class="answer">${md(r.answer)}</div>
+      <h3>참고 게시글</h3>
+      <ul class="sources">${r.sources.map((s) => `<li><a href="#/post/${s.id}">[#${s.id}] ${esc(s.title)}</a> <span class="meta">유사도 ${s.score}</span></li>`).join("") || "<li>없음 (근거 부족)</li>"}</ul></div>`;
+  });
+  document.getElementById("run").onclick = guard(async () => {
+    qerr.textContent = "";
+    result.innerHTML = agentResult(await api("/api/agent/run", { request: q.value }));
+  });
+}
+
+async function route() {
+  const [, page, id] = location.hash.split("/");
+  try {
+    if (page === "post" && id) await postView(Number(id));
+    else if (page === "new") newView();
+    else if (page === "ai") aiView();
+    else await listView();
+  } catch (err) {
+    app.innerHTML = `<p class="error">${esc(err.message)}</p>`;
+  }
+}
+window.addEventListener("hashchange", route);
+route();

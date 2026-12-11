@@ -1,113 +1,224 @@
-# AI Board Assistant (WEEK 16)
-
-> 크래프톤 정글 WEEK 16 **AI 응용한 게시판 도우미** 팀 저장소입니다.  
-> 각 팀원은 `main`에서 본인 브랜치(`feat/<구현내용>-<구현자 이니셜>`, 예: `feat/RAG-sk`)를 생성해 구현합니다.
-
-## 브랜치 운영 규칙 & 팀원 브랜치
-
-- `main`: 팀 공통 최소 뼈대 및 공유 자료만 유지
-- 브랜치 네이밍: `feat/<구현내용>-<구현자 이니셜>` (예: `feat/RAG-sk`)
-- 발표 기준: 최종 발표자 브랜치의 `README.md` 기반 4분 발표
-- **개인 브랜치 README 규칙**: 이 상단 안내 영역은 `main` 브랜치 전용입니다. 개인 브랜치에서 `README.md`를 작성할 때는 구분선 위쪽 내용을 삭제하고 아래 `# AI Board Assistant` + `1. 프로젝트 소개`부터 작성합니다.
-
-| 팀원 | 이니셜 | 브랜치 | 비고 |
-|---|---|---|---|
-| (팀원 1) | `sk` | `feat/<기능>-sk` | 예: `feat/RAG-sk` |
-| (팀원 2) | `..` | `feat/<기능>-..` | |
-| (팀원 3) | `..` | `feat/<기능>-..` | |
-
-```text
-ai-board-assistant/
-├── app/       # 웹 애플리케이션 및 RAG · MCP · Agent 구현
-├── data/      # 게시글 시드 데이터 (30개 이상)
-└── docs/      # 학습 정리, 비교 실험, 의사결정 기록
-```
-
-> [!NOTE]
-> **개인 브랜치 작성 안내**: 위 영역은 `main` 전용 안내입니다. 개인 브랜치에서 최종 `README.md`를 작성할 때는 구분선(`---`) 위쪽을 모두 지우고 아래 13개 항목을 채워 사용해 주세요.
-
-<!-- ==================== main 전용 영역 끝 (개인 브랜치 README 작성 시 위 내용 삭제) ==================== -->
-
----
+# AI Board Assistant
 
 ## 1. 프로젝트 소개
 
-<!-- 프로젝트 목적, 해결하려는 사용자 문제, 핵심 기능 요약 -->
+정글 학습 게시판(Flask + SQLite) 위에 **RAG · MCP · Agent**를 붙인 개인 프로젝트입니다.
+게시글 데이터가 검색(RAG), 도구 호출(MCP tool), 판단(Agent)에 어떻게 쓰이는지 보여 주는 것이 목표입니다.
+
+```text
+ai-board-assistant/
+├── app/            # Flask 앱, RAG · MCP · Agent, 화면(static/), 테스트(tests/)
+├── data/           # 게시글 seed 데이터 33개 (seed_posts.json)
+└── docs/           # 구현 명세(SPEC.md), 학습 페이지(study-trainer.html, rag-explained.html)
+```
 
 ## 2. 사용 기술
 
-- Frontend:
-- Backend:
-- Database:
-- AI API:
-- Vector Store:
-- MCP / Agent:
+| 영역 | 기술 |
+|---|---|
+| Frontend | HTML + CSS + vanilla JS (`fetch`, 해시 라우팅) |
+| Backend | Flask 3 |
+| DB | SQLite (`posts`, `comments`, `tags`, `post_tags`, `tool_logs`, `agent_logs`) |
+| LLM | Google Gemini (`google-genai` SDK, 기본 모델 `gemini-3.5-flash-lite`, 무료 등급) |
+| Embedding / Vector | **로컬 TF-IDF** (한글 2-gram + 단어) + numpy 코사인 유사도 |
+| MCP | `mcp` Python SDK 2.x `MCPServer` (stdio) |
 
 ## 3. 실행 방법과 환경 변수
 
 ```bash
-# 실행 명령어 작성
+pip install -r requirements.txt
+cp .env.example .env          # .env에 GEMINI_API_KEY 입력 (Google AI Studio 무료 키, git에 안 올라감)
+python app/seed.py            # app/board.db 생성, data/seed_posts.json의 게시글 33개
+python app/app.py             # http://localhost:5000  (PORT 환경 변수로 변경 가능)
 ```
 
-`.env` 환경 변수 (`.env.example` 참고):
-- `OPENAI_API_KEY`: (또는 사용 중인 LLM API 키)
+| 환경 변수 | 기본값 | 설명 |
+|---|---|---|
+| `GEMINI_API_KEY` | 없음 | Gemini 호출용 (환경 변수 또는 리포 루트의 `.env`). **없거나 한도 초과면 규칙 기반 fallback**으로 동작 |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | 사용할 Gemini 모델 |
+| `PORT` | `5000` | Flask 포트 |
+| `BOARD_DB` | `app/board.db` | SQLite 파일 경로 |
+
+Windows에서 한글 출력이 깨지면 `$env:PYTHONUTF8 = "1"`을 먼저 설정하세요.
+
+테스트:
+
+```bash
+python app/tests/test_tools.py      # tool 검증/오류/로그, Agent 가드, 분류 (임시 DB, API 키 불필요)
+python app/tests/mcp_client.py      # 실제 MCP 프로토콜(stdio)로 tool 목록 조회 + 호출
+python app/tests/run_questions.py   # 테스트 질문 5개 + 통합 시나리오 -> app/tests/results.md
+```
 
 ## 4. 웹 화면 설명
 
-| 화면 | 주요 기능 |
-|---|---|
-| 게시글 목록 | 제목, 작성자, 태그, 작성일 표시 |
-| 게시글 상세 | 본문, 댓글, AI 요약 버튼 |
-| 게시글 작성 | 제목, 본문, 태그 입력 및 "AI로 점검" |
-| AI 도우미 | 질문 입력, 답변 출력, 참고 게시글 표시 |
+| 화면 | 주소 | 기능 |
+|---|---|---|
+| 게시글 목록 | `#/` | 제목, 댓글 수, 작성자, 태그, 작성일 |
+| 게시글 상세 | `#/post/:id` | 본문, 태그, 댓글 + 댓글 작성, **AI 요약** 버튼 (`summarize_thread`) |
+| 게시글 작성 | `#/new` | 제목, 작성자, 태그, 본문 입력 → 저장, **AI로 점검** 버튼 (Agent) |
+| AI 도우미 | `#/ai` | 질문 입력, **RAG 질문**(답변 + 참고 게시글 + 유사도) / **Agent 실행**(답변 + 사용 tool + 실행 단계) |
 
 ## 5. API 목록
 
 | Method | Path | 역할 |
 |---|---|---|
-| `GET` | `/api/posts` | 게시글 목록 조회 |
-| `GET` | `/api/posts/<id>` | 게시글 상세 조회 |
-| `POST` | `/api/posts` | 게시글 작성 |
-| `POST` | `/api/posts/<id>/comments` | 댓글 작성 |
-| `POST` | `/api/rag/ask` | 게시판 데이터 기반 RAG 질의응답 |
-| `POST` | `/api/agent/run` | 자연어 요청 기반 Agent 실행 |
+| GET | `/api/posts` | 게시글 목록 |
+| GET | `/api/posts/<id>` | 게시글 상세 (댓글 포함) |
+| POST | `/api/posts` | 게시글 작성 `{title, body, author, tags}` |
+| POST | `/api/posts/<id>/comments` | 댓글 작성 `{author, body}` |
+| POST | `/api/posts/<id>/summary` | AI 요약 (`summarize_thread` tool) |
+| POST | `/api/rag/ask` | `{question}` → `{answer, sources[{id,title,score}], insufficient}` |
+| POST | `/api/agent/run` | `{request, draft?: {title, body}, post_id?}` → `{intent, answer, tools_used, failures, steps, log_id}` |
+| GET | `/api/logs/tool`, `/api/logs/agent` | 최근 tool 호출 로그 / Agent 실행 로그 |
+
+입력이 잘못되면 `400 {"error": "..."}`, 없는 글은 `404`.
 
 ## 6. 데이터 구조
 
-<!-- DB 테이블/컬렉션 구조 및 게시글 30개+ seed data 구성 요약 -->
+```json
+{
+  "id": 14,
+  "title": "RAG에서 chunk size는 어떻게 정하나요?",
+  "body": "문서를 나눌 때 chunk size와 overlap 기준이 궁금합니다. ...",
+  "author": "student01",
+  "tags": ["RAG", "chunking", "embedding"],
+  "comments": [{"id": 20, "author": "student02", "body": "...", "created_at": "2026-12-07T10:00:00"}],
+  "created_at": "2026-12-07T09:30:00"
+}
+```
 
-## 7. RAG 구현 방식
+Seed 33개 (`data/seed_posts.json`, `python app/seed.py`로 적재) — 운영체제, 네트워크, 알고리즘, RAG/MCP/Agent, 프로젝트 회고, 협업.
+시연용으로 **비슷한 글**(#1 프로세스/스레드, #2·#29 문맥 교환), **논쟁 댓글**(#23 탭 vs 스페이스), **이번 주 글**(12/7~12/11)을 일부러 넣었습니다.
 
-<!-- 문서 변환(제목/본문/태그/댓글), Chunking, Embedding, Top-k 검색, 출처 표기, 근거 부족 처리 -->
+## 7. RAG 구현 방식 (`app/rag.py`)
 
-## 8. MCP tool 목록
+```
+게시글 -> 문서(제목+태그+본문+댓글) -> chunk(300자, overlap 60, 앞에 "[#id] 제목" 부착)
+       -> 로컬 임베딩(TF-IDF 벡터, L2 정규화) -> 질문 벡터와 코사인 유사도 top-k(5)
+       -> 같은 글의 chunk를 묶어 <post id> context 구성 -> Gemini 답변([#id] 출처 표기)
+```
 
-| Tool 이름 | 역할 | 입력 검증 / 오류 처리 |
+- **로컬 임베딩**: API 무료 한도를 아끼고 임베딩 원리를 직접 보려고 TF-IDF를 직접 만들었습니다. 한국어는 조사 때문에 단어가 잘 안 맞아서 **한글 글자 2-gram + 영문/숫자 단어**를 토큰으로 쓰고, "방법/궁금/나요" 같은 질문 상투어는 불용어로 뺐습니다.
+- **근거 부족 처리**: 최고 유사도가 `MIN_SCORE = 0.16` 미만이면 LLM을 부르지 않고 "근거가 부족합니다"로 답합니다 (예: "쿠버네티스 배포 방법" → 0.147). 프롬프트에도 "context에 없으면 지어내지 말 것"을 넣었습니다.
+- 글/댓글이 추가되면 인덱스를 다시 계산합니다 (33개 기준 수 ms).
+
+## 8. MCP tool 목록 (`app/mcp_tools.py`, `app/mcp_server.py`)
+
+| Tool | 입력 | 역할 |
 |---|---|---|
-| | | |
+| `search_posts` | `query?`, `tag?`, `date_from?`, `date_to?`, `limit(1~50)` | 유사도/태그/기간 검색 + 태그 빈도(`tag_counts`) |
+| `get_post` | `post_id` | 본문 + 댓글 조회 |
+| `summarize_thread` | `post_id` | LLM으로 질문 요지·댓글 흐름·결론·**분위기(논쟁 여부)** 요약 |
+| `suggest_tags` | `title`, `body?` | 유사 글의 태그 + 본문에 나온 기존 태그로 추천 (LLM 불필요) |
+| `detect_duplicate` | `title`, `body?` | 유사 글과 중복 수준 `high(≥0.35) / possible(≥0.2) / low` |
 
-## 9. Agent 처리 흐름
+모든 호출은 `call_tool()` 한 곳을 지납니다.
 
-<!-- 요청 유형 분류(4종 이상), Tool 선택/실행, 최대 반복 제한, 무한 반복 방지, 실패 반영, 로그 저장 -->
+- **입력 검증**: 모르는 필드, 필수값, 타입(`"1"` ≠ `1`), 범위, 날짜 형식(`YYYY-MM-DD`), 길이
+- **오류 응답**: `{"ok": false, "error": {"code": "INVALID_INPUT | NOT_FOUND | UNKNOWN_TOOL | INTERNAL_ERROR", "message": "..."}}`
+- **호출 로그**: `tool_logs` 테이블(tool, 입력, 성공 여부, 출력, ms, 시각) + stderr 한 줄 (stdout은 MCP stdio 통신에 쓰이므로)
+
+같은 함수를 MCP 서버(`mcp_server.py`, 외부 클라이언트용)와 Agent(Gemini 함수 호출)가 함께 씁니다. `app/tests/mcp_client.py`는 실제 MCP 클라이언트로 서버를 띄워 확인합니다:
+
+```
+tools: ['search_posts', 'get_post', 'summarize_thread', 'suggest_tags', 'detect_duplicate']
+> get_post {'post_id': 9999}
+{"ok": false, "error": {"code": "NOT_FOUND", "message": "게시글 #9999이(가) 없습니다"}}
+```
+
+## 9. Agent 처리 흐름 (`app/agent.py`)
+
+```
+요청 (+ 작성 중 초안)
+ -> 1. 유형 분류 (키워드 규칙, 초안이 있으면 중복 확인)
+ -> 2. 유형별 지시를 넣은 system prompt + tool 5개로 Gemini 호출
+ -> 3. Gemini가 tool 선택(function_call) -> Runner가 실행 (반복/횟수 가드, 실패 기록)
+ -> 4. function_response로 결과를 돌려주고 반복 (최대 6회)
+ -> 5. 최종 답변 + 실패한 tool + 사용한 tool 목록 -> agent_logs 저장
+```
+
+| 요청 유형 | 예시 | 주로 쓰는 tool |
+|---|---|---|
+| 게시판 질문 답변 (`qa`) | "프로세스와 스레드 차이를 설명한 글을 찾아줘" | `search_posts`, `get_post` |
+| 중복 글 확인 (`duplicate_check`) | "이 질문을 새 글로 올려도 될까?" / AI로 점검 | `detect_duplicate`, `get_post`, `suggest_tags` |
+| 글쓰기 보조 (`writing_help`) | "제목과 태그를 추천해줘" | `suggest_tags`, `detect_duplicate` |
+| 댓글 요약 (`thread_summary`) | "#16 게시글 댓글 흐름을 정리해줘" | `summarize_thread` |
+| 운영자 보조 (`moderation`) | "논쟁이 심한 댓글이 있는지 봐줘" | `search_posts`, `summarize_thread` |
+| 주간 리포트 (`weekly_report`) | "이번 주 많이 나온 주제를 알려줘" | `search_posts`(기간, `tag_counts`) |
+
+안전장치:
+
+- **최대 반복** `MAX_STEPS = 6` — 넘으면 함수 호출 모드 `NONE`으로 지금까지 결과만으로 마무리
+- **무한 반복 방지** — 같은 tool + 같은 입력은 실행하지 않고 `DUPLICATE_CALL`을 돌려줌, 같은 tool은 최대 3회(`TOO_MANY_CALLS`)
+- **tool 최소 1회** — tool 없이 답하려 하면 한 번 "먼저 tool로 확인하라"고 되돌림
+- **실패 반영** — 실패한 tool과 이유를 `{"ok": false, "error": ...}` 응답으로 모델에 돌려주고, 최종 답변 아래 "실패한 tool"로도 붙임
+- **LLM 장애 시 fallback** — 키 없음/한도 초과 등이면 유형별 고정 계획(같은 tool 사용)으로 답하고 그 사실을 답변 첫 줄에 표시
+- **로그** — 매 단계(LLM 응답, tool 입력/출력, 한도 도달, 오류)를 `agent_logs.steps`에 JSON으로 저장, 화면의 "Agent 실행 과정"에서도 볼 수 있음
 
 ## 10. 통합 시나리오 실행 결과
 
-<!-- 초안 입력 → "AI로 점검" → 유사 글 검색 → MCP 상세 조회 → 중복/제목/태그/참고 글/사용 Tool 제안 결과 -->
+작성 화면에 아래 초안을 넣고 **AI로 점검** 클릭 → `/api/agent/run {draft}`.
+
+```
+제목: 문맥 교환 비용이 헷갈립니다
+본문: 프로세스와 스레드 차이를 공부했는데 문맥 교환 비용이 아직 헷갈립니다. 이 질문을 게시판에 올려도 될까요?
+```
+
+Agent 실행 결과 (Gemini `gemini-3.5-flash-lite`, tool 호출 순서: `detect_duplicate` → `get_post` → `suggest_tags`):
+
+```
+## 중복 가능성
+- 가능성: 있음 (possible)
+- 이유: 문맥 교환 비용과 프로세스/스레드의 차이에 관해 이미 토론된 유사한 글이 존재합니다. ...
+
+## 관련 게시글
+- [#2] 문맥 교환(context switch) 비용은 정확히 무엇인가요?
+- [#29] 스레드 문맥 교환이 프로세스보다 빠른 이유
+
+## 제안
+- 새 글 작성 추천 (단, 기존 글에 답변된 내용 외에 헷갈리는 구체적인 지점(캐시 미스, TLB 등)을 추가해서 질문)
+- 혹은 [#2] 글의 댓글을 먼저 읽고, 여전히 이해되지 않는 부분을 추가 질문으로 남기기
+
+## 개선된 제목
+- 문맥 교환 비용의 정확한 원인(캐시, TLB)이 헷갈립니다
+
+## 추천 태그
+- 문맥교환, 운영체제, 스레드, 프로세스
+
+사용한 tool: detect_duplicate, get_post, suggest_tags
+```
+
+중복 가능성 · 관련 게시글 · 새 글/댓글 제안 · 개선된 제목 · 추천 태그 · 사용한 tool이 모두 포함됩니다.
 
 ## 11. 테스트 질문 5개와 결과
 
-| 번호 | 테스트 질문 | 실행 결과 요약 (참고 게시글 / 사용 Tool 포함) |
-|---|---|---|
-| 1 | | |
-| 2 | | |
-| 3 | | |
-| 4 | | |
-| 5 | | |
+전체 출력은 [app/tests/results.md](app/tests/results.md) (Gemini `gemini-3.5-flash-lite`로 실행).
+
+| # | 질문 | 경로 | 결과 요약 |
+|---|---|---|---|
+| 1 | 프로세스와 스레드 차이를 설명한 글을 찾아줘 | RAG | 메모리 공유·스택·TLB flush 차이를 문장마다 [#1]·[#29]·[#2] 출처와 함께 설명. 참고: #1 (0.381), #29 (0.238), #2 (0.19) |
+| 2 | 쿠버네티스 배포 방법 알려줘 | RAG | 최고 유사도 0.147 < 0.16 → LLM 호출 없이 **"근거 부족"** |
+| 3 | 이번 주 많이 나온 주제를 알려줘 | Agent · 주간 리포트 | 이번 주 16건을 LLM/RAG/Agent, 협업, 웹, 알고리즘으로 묶어 정리 (`search_posts`) |
+| 4 | 논쟁이 심한 댓글이 있는지 봐줘 | Agent · 운영자 보조 | #23 탭 vs 스페이스에서 student20의 공격적 표현과 코치 중재를 찾아냄 (`search_posts`, `summarize_thread`, `get_post`) |
+| 5 | #16 게시글 댓글 흐름을 정리해줘 | Agent · 댓글 요약 | 질문 → 설명 → 반문 → 재사용성 답변 흐름, 분위기 "평온한 기술 Q&A" (`summarize_thread`, `get_post`) |
+
+`app/tests/test_tools.py`는 tool 입력 검증 8가지 오류, 로그 저장, 반복/횟수 가드, 요청 분류 6종을 assert로 확인합니다 (LLM 없이 실행되므로 무료 한도를 쓰지 않음).
 
 ## 12. 구현하며 배운 점
 
-<!-- 핵심 개념 이해, 비교 실험을 통해 직접 발견한 점 -->
+- **RAG의 품질은 검색이 결정한다.** LLM보다 chunk와 토큰화가 더 중요했습니다. 한국어 단어 단위 TF-IDF는 "스레드와/스레드는"이 다른 단어가 되어 검색이 안 됐고, 2-gram으로 바꾸자 해결됐습니다. 반대로 "방법" 같은 흔한 말이 엉뚱한 글 점수를 올려서 불용어가 필요했습니다.
+- **"근거 부족"은 프롬프트만으로는 부족하다.** 유사도 임계값으로 LLM 호출 전에 막아야 안정적입니다. 임계값은 실제 질문(관련/무관)으로 점수를 찍어 보고 정했습니다.
+- **MCP tool = 함수 + 스키마 + 검증 + 로그.** tool 본체를 한 곳(`call_tool`)에 두니 MCP 서버와 Agent가 같은 검증·로그를 공유했습니다. stdio MCP 서버에서 `print`가 stdout을 오염시켜 연결이 끊기는 것도 배웠습니다.
+- **Agent는 루프 + 가드레일이다.** LLM이 tool을 고르지만 최대 반복, 중복 호출 차단, 실패 전달, 로그는 코드가 책임져야 합니다.
+- **SQLite 연결은 직접 닫아야 한다.** `with sqlite3.connect()`는 commit만 하고 close하지 않아서, Windows에서 서버가 켜져 있으면 `seed.py`가 `board.db`를 지우지 못했습니다. `db.conn()`을 commit + close까지 하는 contextmanager로 바꿨습니다.
+- **무료 API에는 하루 한도가 있다.** Gemini 무료 등급은 모델마다 하루 요청 수가 정해져 있어서(`gemini-3.5-flash`는 20회), Agent 테스트 몇 번 만에 429가 났습니다. 처음엔 분당 한도로 보고 재시도만 넣었는데, 오류 상세(`QuotaFailure`)를 읽고 하루 한도임을 알았습니다. 한도가 따로 잡히는 lite 모델로 바꾸고, 자체 테스트는 LLM 없이 돌게 했습니다. 한도 초과에도 fallback 덕분에 앱이 멈추지 않았습니다.
+- **LLM이 주는 tool 입력도 검증해야 한다.** Gemini는 정수 `16`을 `16.0`으로 보내기도 해서 입력 검증에서 걸렸습니다. Agent에서 정수형 float를 int로 되돌린 뒤 tool을 부르게 했습니다.
 
 ## 13. 한계점과 개선 아이디어
 
-<!-- 정확도, 비용, 속도, 보안, 확장성 등 현재 한계와 향후 개선 방향 -->
+- TF-IDF는 **동의어/의미 유사도**를 못 잡습니다 ("문맥 교환" ↔ "컨텍스트 스위칭"). → 다국어 임베딩 모델(예: sentence-transformers) + 벡터 DB로 교체
+- 글이 바뀔 때마다 인덱스를 **전부 다시 계산**합니다. 수천 개 이상이면 증분 업데이트 필요
+- 요청 분류가 **키워드 규칙**이라 표현이 다르면 `qa`로 떨어집니다 (LLM이 tool을 고르므로 대부분 복구되지만). → LLM 분류로 개선
+- 중복 판단 임계값(0.35/0.2)은 seed 데이터로만 정했습니다
+- 무료 등급 하루 한도 때문에 시연 중 많이 쓰면 fallback으로 바뀔 수 있습니다. → 유료 키 또는 응답 캐시
+- 로그인 없음, 작성자는 자유 문자열

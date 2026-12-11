@@ -1,0 +1,73 @@
+"""Gemini 호출 래퍼. 키가 없거나 호출이 실패하면 LLMError를 던져 호출 측이 fallback 하도록 한다."""
+import os
+
+from google import genai
+from google.genai import errors, types
+
+_ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env")  # 리포 루트의 .env
+if os.path.exists(_ENV):  # .env의 KEY=VALUE를 환경 변수로 (이미 설정된 값이 우선)
+    for line in open(_ENV, encoding="utf-8"):
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")  # 무료 등급 하루 한도가 모델별로 따로 잡힘
+
+
+class LLMError(Exception):
+    pass
+
+
+_client = None
+
+
+def client():
+    global _client
+    if _client is None:
+        if not os.environ.get("GEMINI_API_KEY"):
+            raise LLMError("자격 증명 없음: GEMINI_API_KEY가 설정되지 않았습니다")
+        # GEMINI_API_KEY 환경 변수를 읽는다. 무료 등급은 분당 요청 한도가 낮아서 429/503이면 기다렸다 재시도
+        _client = genai.Client(http_options=types.HttpOptions(
+            timeout=120_000,
+            retry_options=types.HttpRetryOptions(attempts=4, initial_delay=10, max_delay=40,
+                                                 http_status_codes=[429, 503])))
+    return _client
+
+
+def generate(contents, system=None, tools=None, tool_mode="AUTO", max_tokens=4000):
+    """generate_content 한 번. tools는 FunctionDeclaration 리스트, tool_mode="NONE"이면 tool 호출 금지.
+    SDK 예외를 LLMError로 통일."""
+    config = types.GenerateContentConfig(
+        system_instruction=system,
+        max_output_tokens=max_tokens,
+        tools=[types.Tool(function_declarations=tools)] if tools else None,
+        tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode=tool_mode)) if tools else None,
+        # Agent가 tool 실행을 직접 통제하므로 SDK의 자동 함수 호출은 끈다
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    )
+    try:
+        return client().models.generate_content(model=MODEL, contents=contents, config=config)
+    except errors.ClientError as e:
+        reason = {400: "잘못된 요청", 401: "인증 실패", 403: "권한 없음(키 확인)", 404: "모델 없음",
+                  429: "무료 한도 초과(잠시 후 다시)"}.get(e.code, "요청 오류")
+        raise LLMError(f"{reason} {e.code}: {str(e)[:150]}") from e
+    except errors.ServerError as e:
+        raise LLMError(f"Gemini 서버 오류 {e.code}: {str(e)[:150]}") from e
+    except errors.APIError as e:
+        raise LLMError(f"Gemini 오류: {str(e)[:150]}") from e
+    except OSError as e:  # 네트워크 연결 실패
+        raise LLMError(f"연결 실패: {e}") from e
+
+
+def parts_of(resp):
+    if not resp.candidates or not resp.candidates[0].content:
+        return []
+    return resp.candidates[0].content.parts or []
+
+
+def text_of(resp):
+    return "".join(p.text for p in parts_of(resp) if p.text and not p.thought).strip()
+
+
+def ask(system, user, max_tokens=2000):
+    return text_of(generate(user, system=system, max_tokens=max_tokens))
