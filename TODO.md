@@ -72,8 +72,8 @@ VS Code 에서는 검색창에 `TODO(D1` 을 입력하면 됩니다.
 
 ### D1: 게시판 기본
 - [o] `models/` tag.py → post.py → comment.py (그다음 category.py 의 relationship 주석 해제)
-- [ ] `serializers.py`
-- [ ] `services/` post_service → comment_service → tag_service
+- [o] `serializers.py`
+- [o] `services/` post_service → comment_service → tag_service
 - [ ] `api/` posts.py → comments.py → tags.py
 - [ ] `frontend/src/api/` posts.js, comments.js
 - [ ] 페이지: 목록 → 상세(+댓글) → 작성/수정
