@@ -1,41 +1,50 @@
 import client from './client'
 
-// TODO(D1): categories.js 패턴대로 구현 (res.data 반환)
-
-// params: { category_id, tag, q, sort, page, size }
+// params: { category_id, tag, q, sort, page, size }  (undefined/null 인 값은 axios 가 쿼리에서 뺌)
 // → { items, total, page, size, total_pages }
 export async function fetchPosts(params) {
-  // client.get('/posts', { params })
-  throw new Error('TODO: fetchPosts')
+  const res = await client.get('/posts', { params })
+  return res.data
 }
 
+// 조회수 +1 됨 → 상세 페이지 진입 시 한 번만 호출
 export async function fetchPost(postId) {
-  throw new Error('TODO: fetchPost')
+  const res = await client.get(`/posts/${postId}`)
+  return res.data
 }
 
 // data: { category_id, author_name, password, title, content, tags: [] }
+// → 생성된 글 (post_id 로 상세 페이지 이동)
 export async function createPost(data) {
-  throw new Error('TODO: createPost')
+  const res = await client.post('/posts', data)
+  return res.data
 }
 
 // data: { password, title?, content?, category_id?, tags? }
 export async function updatePost(postId, data) {
-  throw new Error('TODO: updatePost')
+  const res = await client.patch(`/posts/${postId}`, data)
+  return res.data
 }
 
-// ⚠ axios 에서 DELETE 에 body 보내려면: client.delete(url, { data: { password } })
+// DELETE 에 body 를 보내려면 { data: ... } 로 감싸야 함 (204 → 반환값 없음)
 export async function deletePost(postId, password) {
-  throw new Error('TODO: deletePost')
+  await client.delete(`/posts/${postId}`, { data: { password } })
 }
 
+// → true / false (틀려도 에러가 아니라 false)
 export async function verifyPostPassword(postId, password) {
-  throw new Error('TODO: verifyPostPassword')
+  const res = await client.post(`/posts/${postId}/verify-password`, { password })
+  return res.data.ok
 }
 
+// → 최신 like_count
 export async function likePost(postId) {
-  throw new Error('TODO: likePost')
+  const res = await client.post(`/posts/${postId}/like`)
+  return res.data.like_count
 }
 
+// password = 글 비밀번호 → 갱신된 글 (accepted_comment_id 포함)
 export async function acceptComment(postId, commentId, password) {
-  throw new Error('TODO: acceptComment')
+  const res = await client.post(`/posts/${postId}/accept`, { comment_id: commentId, password })
+  return res.data
 }
