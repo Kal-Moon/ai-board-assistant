@@ -101,8 +101,8 @@ def get_post(post_id: int, increase_view: bool = True) -> Post:
 
 def create_post(category_id: int, author_name: str, password: str,
                 title: str, content: str, tags: list[str] | None = None) -> Post:
-    """검증 → 카테고리 확인 → 생성 → 태그 연결 → commit
-    # TODO(D2): 저장 후 RAG 인덱싱 호출 (ai.rag.indexer.index_post(post.post_id))
+    """
+    검증 → 카테고리 확인 → 생성 → 태그 연결 → commit
     """
     author_name = require_text(author_name, "작성자", MAX_AUTHOR_LEN)
     password = require_password(password)
@@ -128,7 +128,6 @@ def update_post(post_id: int, password: str, title: str | None = None,
                 tags: list[str] | None = None) -> Post:
     """_get_alive_post → _check_password → 넘어온 값(None 이 아닌 것)만 수정 → commit
     tags=[] 를 넘기면 태그를 전부 지운다 (None 이면 그대로)
-    # TODO(D2): 재인덱싱
     """
     post = _get_alive_post(post_id)
     _check_password(post, password)
@@ -148,7 +147,6 @@ def update_post(post_id: int, password: str, title: str | None = None,
 
 def delete_post(post_id: int, password: str) -> None:
     """_get_alive_post → _check_password → post.soft_delete() → commit
-    # TODO(D2): 벡터 DB 에서도 삭제
     """
     post = _get_alive_post(post_id)
     _check_password(post, password)
@@ -174,7 +172,6 @@ def like_post(post_id: int) -> int:
 def accept_comment(post_id: int, comment_id: int, password: str) -> Post:
     """글 작성자가 댓글을 채택 (글 비밀번호로 확인)
     다시 채택하면 새 댓글로 바뀐다.
-    # 채택된 답변은 D2 RAG 에서 가장 신뢰도 높은 데이터로 활용
     """
     post = _get_alive_post(post_id)
     _check_password(post, password)

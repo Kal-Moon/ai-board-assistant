@@ -1,4 +1,4 @@
-"""쿼리스트링 페이지 파라미터 처리. (완성)"""
+"""쿼리스트링 페이지 파라미터 처리."""
 from flask import request
 
 DEFAULT_SIZE = 20

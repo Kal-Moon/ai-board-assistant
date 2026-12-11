@@ -54,8 +54,6 @@ def create_comment(post_id: int, author_name: str, password: str,
     2. 글 존재 확인 (삭제된 글이면 404)
     3. parent_id 가 있으면: 같은 글의 댓글인지, 부모가 이미 대댓글은 아닌지(1단계만 허용) 확인
     4. 생성 → commit
-    # TODO(D2): 댓글이 달리면 그 글을 재인덱싱 (글+댓글을 한 문서로 인덱싱하므로)
-    # TODO(D3): Agent 가 AI 답변을 달 때도 이 함수를 재사용 (author_name="AI 도우미")
     """
     author_name = require_text(author_name, "작성자", MAX_AUTHOR_LEN)
     password = require_password(password)
