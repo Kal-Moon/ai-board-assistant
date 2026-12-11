@@ -4,3 +4,92 @@ body { margin: 0; font-family: system-ui, -apple-system, 'Malgun Gothic', sans-s
 .app { max-width: 960px; margin: 0 auto; padding: 0 16px; }
 .app-header { display: flex; justify-content: space-between; padding: 16px 0; border-bottom: 1px solid #ddd; }
 .todo { padding: 12px; border: 1px dashed #aaa; color: #666; margin: 8px 0; }
+
+/* ---------- 공통 ---------- */
+a { color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+.error { padding: 12px; color: #c0392b; background: #fdecea; border-radius: 6px; margin: 8px 0; }
+.empty { padding: 40px 0; text-align: center; color: #888; }
+.badge { display: inline-block; padding: 2px 8px; font-size: 12px; border-radius: 10px; background: #eef1f5; color: #445; white-space: nowrap; }
+.badge-resolved { background: #e3f6e8; color: #1e7b3a; }
+.tag { padding: 2px 8px; font-size: 12px; border: 1px solid #d8dde6; border-radius: 10px; background: #fff; color: #3b5bdb; }
+.tag:hover { background: #f1f4ff; }
+.post-meta { font-size: 13px; color: #888; }
+
+/* ---------- 목록 페이지 ---------- */
+.list-toolbar { display: flex; gap: 8px; justify-content: space-between; margin: 12px 0; }
+.search-form { display: flex; gap: 4px; flex: 1; max-width: 420px; }
+.search-form input { flex: 1; padding: 6px 10px; }
+.active-filters { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+
+.post-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid #ddd; transition: opacity .15s; }
+.post-item { padding: 12px 4px; border-bottom: 1px solid #eee; }
+.post-item-head { display: flex; gap: 6px; align-items: center; }
+.post-item-title { font-weight: 600; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.post-item-title:hover { text-decoration: underline; }
+.comment-count { color: #e8590c; font-size: 13px; font-weight: 600; }
+.post-item .post-meta { margin-top: 4px; }
+.post-item .tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+
+.pagination { display: flex; gap: 4px; justify-content: center; margin: 20px 0; }
+.pagination button { min-width: 36px; padding: 4px 8px; border: 1px solid #ddd; background: #fff; border-radius: 4px; }
+.pagination button.active { background: #3b5bdb; border-color: #3b5bdb; color: #fff; font-weight: 600; }
+
+/* ---------- 버튼 / 폼 공통 ---------- */
+button { padding: 5px 12px; border: 1px solid #ccd; border-radius: 4px; background: #fff; font: inherit; font-size: 14px; }
+button:hover:not(:disabled) { background: #f4f6fa; }
+button.primary { background: #3b5bdb; border-color: #3b5bdb; color: #fff; }
+button.primary:hover:not(:disabled) { background: #2f4bc0; }
+button:disabled { opacity: .6; }
+.link-button { border: none; padding: 0; background: none; color: #555; }
+input, select, textarea { padding: 7px 10px; border: 1px solid #ccd; border-radius: 4px; font: inherit; font-size: 14px; }
+textarea { width: 100%; resize: vertical; }
+.form-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+.spacer { flex: 1; }
+
+/* ---------- 상세 페이지 ---------- */
+.post-detail { padding: 16px 0 40px; }
+.post-detail-head { margin: 16px 0; padding-bottom: 12px; border-bottom: 1px solid #eee; }
+.post-detail-head h2 { margin: 8px 0; }
+.post-content { white-space: pre-wrap; line-height: 1.7; min-height: 80px; margin-bottom: 16px; word-break: break-word; }
+.post-detail .tags { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 16px; }
+.post-detail .tags .tag { text-decoration: none; }
+.post-actions { display: flex; gap: 8px; align-items: center; padding: 12px 0; border-bottom: 1px solid #ddd; }
+.post-actions button.liked { border-color: #3b5bdb; color: #3b5bdb; }
+
+/* ---------- 댓글 ---------- */
+.comments-section h3 { margin: 24px 0 8px; }
+.comment-list, .replies { list-style: none; margin: 0; padding: 0; }
+.comment { padding: 12px; border-bottom: 1px solid #eee; }
+.comment.is-accepted { background: #f3fbf5; border: 1px solid #b7e4c4; border-radius: 6px; }
+.comment-head { display: flex; gap: 8px; align-items: center; }
+.comment-content { white-space: pre-wrap; margin: 6px 0; line-height: 1.6; word-break: break-word; }
+.comment-actions { display: flex; gap: 4px; }
+.comment-actions button { padding: 2px 8px; font-size: 12px; border-color: #e3e6ec; color: #555; }
+.replies { margin: 8px 0 0 24px; border-left: 2px solid #e3e6ec; }
+.replies .comment { border-bottom: none; padding: 8px 12px; }
+.comment-form { margin-top: 16px; padding: 12px; border: 1px solid #e3e6ec; border-radius: 6px; background: #fafbfc; }
+.comment-form.is-reply { margin: 8px 0 0 24px; }
+.comment-form-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.comment-form-row input { flex: 1; max-width: 220px; }
+.comment-edit textarea { margin: 6px 0; }
+
+/* ---------- 비밀번호 모달 ---------- */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); display: flex; align-items: center; justify-content: center; z-index: 100; }
+.modal { width: 340px; padding: 20px; background: #fff; border-radius: 8px; box-shadow: 0 8px 30px rgba(0, 0, 0, .2); display: flex; flex-direction: column; gap: 10px; }
+.modal h3 { margin: 0; }
+.modal p { margin: 0; }
+.modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* ---------- 작성/수정 폼 ---------- */
+.post-form { display: flex; flex-direction: column; gap: 14px; padding-bottom: 40px; }
+.post-form label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: 600; }
+.post-form label > input, .post-form label > select, .post-form label > textarea { font-weight: normal; }
+.post-form select { max-width: 240px; }
+.form-row { display: flex; gap: 12px; }
+.form-row label { flex: 1; }
+.tag-input { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 5px 8px; border: 1px solid #ccd; border-radius: 4px; font-weight: normal; }
+.tag-input .tag { display: inline-flex; align-items: center; gap: 2px; }
+.tag-input .tag button { border: none; padding: 0 2px; background: none; color: #888; font-size: 14px; line-height: 1; }
+.tag-input input { flex: 1; min-width: 140px; border: none; outline: none; padding: 4px; }
