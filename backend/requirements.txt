@@ -1,0 +1,9 @@
+flask>=3.0
+flask-sqlalchemy>=3.1
+flask-cors>=4.0
+pymysql>=1.1
+cryptography          # needed for MySQL 8 default auth (caching_sha2_password)
+python-dotenv>=1.0
+
+# TODO(D2): RAG deps (e.g. chromadb, embedding/LLM SDK)
+# TODO(D4): MCP client (e.g. mcp)

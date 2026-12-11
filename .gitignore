@@ -1,31 +1,18 @@
-# Environment variables (API keys must never be committed)
-.env
-.env.*
-!.env.example
-
 # Python
 __pycache__/
-*.py[cod]
-*$py.class
+*.pyc
 .venv/
 venv/
-ENV/
-.pytest_cache/
+.env
 
-# Node (in case a teammate uses JS/TS tooling)
+# Node
 node_modules/
+dist/
 
-# Local databases & vector stores
-*.db
-*.sqlite
-*.sqlite3
-chroma_db/
+# AI
+chroma_data/
 
-# Logs
-*.log
-logs/
-
-# OS & Editors
+# OS / IDE
 .DS_Store
 Thumbs.db
 .vscode/

@@ -1,0 +1,6 @@
+/* TODO(D1): 스타일. 일단 최소한만 */
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, 'Malgun Gothic', sans-serif; }
+.app { max-width: 960px; margin: 0 auto; padding: 0 16px; }
+.app-header { display: flex; justify-content: space-between; padding: 16px 0; border-bottom: 1px solid #ddd; }
+.todo { padding: 12px; border: 1px dashed #aaa; color: #666; margin: 8px 0; }
