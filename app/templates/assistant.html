@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+
+{% block title %}AI 도우미 | AI 게시판 도우미{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>AI 도우미</h1>
+</div>
+
+<form id="assistant-form" class="card form">
+  <fieldset class="modes">
+    <legend>모드</legend>
+    <label><input type="radio" name="mode" value="rag" checked> RAG 질문</label>
+    <label><input type="radio" name="mode" value="agent"> Agent 요청</label>
+  </fieldset>
+  <p id="mode-hint" class="hint"></p>
+
+  <label>질문
+    <textarea name="question" rows="4" required></textarea>
+  </label>
+  <label id="post-id-field" hidden>대상 게시글 ID (선택)
+    <input type="text" name="post_id" inputmode="numeric" placeholder="댓글 요약처럼 특정 게시글에 대한 요청일 때 입력 (예: 4)">
+  </label>
+
+  <p id="assistant-error" class="error" role="alert" hidden></p>
+  <div class="actions">
+    <button type="submit" class="button primary">{{ icon('send') }}<span class="label">질문하기</span></button>
+  </div>
+</form>
+
+<section class="card">
+  <h2>답변 <span id="answer-badge" class="badge" hidden></span></h2>
+  <p id="answer-empty" class="status">질문을 보내면 답변이 여기에 표시됩니다.</p>
+  <p id="answer" class="answer" hidden></p>
+  <div id="details" hidden></div>
+</section>
+
+<section class="card">
+  <h2>{{ icon('doc') }}참고 게시글</h2>
+  <p id="sources-empty" class="status">답변의 근거가 된 게시글 ID와 제목이 여기에 표시됩니다.</p>
+  <ul id="sources" class="links"></ul>
+</section>
+
+<section class="card" id="agent-box" hidden>
+  <h2>{{ icon('spark') }}사용한 tool</h2>
+  <p id="tools" class="tools"></p>
+  <div id="failures-box" hidden>
+    <h3>실패한 tool</h3>
+    <ul id="failures" class="failures"></ul>
+  </div>
+  <details>
+    <summary>실행 과정 보기</summary>
+    <ol id="steps" class="steps"></ol>
+    <p class="hint"><a id="run-link" target="_blank" rel="noopener">전체 실행 로그(JSON)</a></p>
+  </details>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='assistant.js') }}"></script>
+{% endblock %}

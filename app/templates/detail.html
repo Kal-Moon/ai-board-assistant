@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+
+{% block title %}게시글 | AI 게시판 도우미{% endblock %}
+
+{% block content %}
+<p class="back"><a href="{{ url_for('pages.post_list') }}">{{ icon('back') }}<span>목록으로</span></a></p>
+
+<p id="detail-status" class="status">불러오는 중...</p>
+
+<div id="detail" data-post-id="{{ post_id }}" hidden>
+  <article class="card">
+    <div class="post-head">
+      <h1 id="post-title"></h1>
+      <div class="post-actions">
+        <button type="button" class="button small" id="copy-link-button">{{ icon('link') }}<span>링크 복사</span></button>
+      </div>
+    </div>
+    <p class="meta post-meta">
+      <span>게시글 {{ post_id }}</span>
+      <span id="post-author"></span>
+      <span id="post-date"></span>
+      <span>{{ icon('eye') }}조회 <span id="post-views"></span></span>
+      <span>{{ icon('clock') }}<span id="post-read-time"></span></span>
+    </p>
+    <div id="post-tags" class="tags"></div>
+    <div id="post-body" class="post-body"></div>
+  </article>
+
+  <section class="card ai-box">
+    <div class="ai-box-head">
+      <h2>{{ icon('spark') }}AI 요약</h2>
+      <button type="button" class="button primary" id="summary-button">{{ icon('spark') }}<span class="label">AI 요약</span></button>
+    </div>
+    <p id="summary-hint" class="hint">게시글과 댓글 흐름을 요약합니다.</p>
+    <p id="summary-error" class="error" role="alert" hidden></p>
+    <div id="summary-result" hidden>
+      <p id="summary-text" class="answer"></p>
+      <ul id="summary-points" class="points"></ul>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>{{ icon('chat') }}댓글 <span id="comment-count" class="count"></span></h2>
+    <ul id="comments" class="comments"></ul>
+    <p id="no-comments" class="status" hidden>아직 댓글이 없습니다.</p>
+
+    <form id="comment-form" class="form">
+      <label>작성자
+        <input type="text" name="author" maxlength="50" required>
+      </label>
+      <label>댓글
+        <textarea name="body" rows="3" maxlength="2000" required></textarea>
+        <span class="hint counter" data-for="body"></span>
+      </label>
+      <p id="comment-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="submit" class="button primary">{{ icon('send') }}<span>댓글 등록</span></button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='detail.js') }}"></script>
+{% endblock %}

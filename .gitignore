@@ -30,3 +30,7 @@ logs/
 Thumbs.db
 .vscode/
 .idea/
+
+# App runtime files
+chroma_data/
+.secret_key

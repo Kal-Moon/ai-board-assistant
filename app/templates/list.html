@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+
+{% block title %}게시글 목록 | AI 게시판 도우미{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>게시글</h1>
+  <a class="button primary" href="{{ url_for('pages.post_write') }}">{{ icon('plus') }}<span>글쓰기</span></a>
+</div>
+
+<form id="search-form" class="search" method="get" action="{{ url_for('pages.post_list') }}">
+  <span class="search-icon">{{ icon('search') }}</span>
+  <input type="search" name="q" id="search-q" placeholder="제목이나 본문에서 검색" aria-label="검색어">
+  <input type="hidden" name="tag" id="search-tag" disabled>
+  <button type="submit" class="button primary">검색</button>
+</form>
+
+{% if popular_tags %}
+<nav class="tag-strip" aria-label="인기 태그">
+  <span class="tag-strip-title">{{ icon('fire') }}인기 태그</span>
+  {% for name in popular_tags %}
+    <a class="tag{% if name|lower == tag|lower %} current{% endif %}" href="{{ url_for('pages.post_list', tag=name) }}">{{ name }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+
+<p id="filter" class="filter" hidden></p>
+<div class="list-bar">
+  <p id="list-total" class="count"></p>
+  <div class="segmented" role="group" aria-label="정렬">
+    <a data-sort="latest">{{ icon('clock') }}<span>최신순</span></a>
+    <a data-sort="comments">{{ icon('chat') }}<span>댓글순</span></a>
+    <a data-sort="views">{{ icon('eye') }}<span>조회순</span></a>
+  </div>
+</div>
+
+<ul id="post-cards" class="post-cards"></ul>
+<p id="list-status" class="status card-status">불러오는 중...</p>
+
+<nav id="pagination" class="pagination" aria-label="페이지 이동"></nav>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='list.js') }}"></script>
+{% endblock %}

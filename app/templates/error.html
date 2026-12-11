@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+
+{% block title %}{{ status }} | AI 게시판 도우미{% endblock %}
+
+{% block content %}
+<section class="card empty">
+  <h1>{{ status }}</h1>
+  <p>{{ message }}</p>
+  <p><a class="button primary" href="{{ url_for('pages.post_list') }}">{{ icon('board') }}<span>게시글 목록으로</span></a></p>
+</section>
+{% endblock %}

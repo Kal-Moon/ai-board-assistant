@@ -1,0 +1,39 @@
+{% from "_macros.html" import icon %}
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}AI 게시판 도우미{% endblock %}</title>
+  <link rel="preconnect" href="https://hangeul.pstatic.net" crossorigin>
+  {# 폰트를 미리 받아 두어 글꼴이 바뀌며 글자가 출렁이는 것을 줄인다. #}
+  <link rel="preload" as="font" type="font/woff2" crossorigin
+        href="https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundR.woff2">
+  <link rel="preload" as="font" type="font/woff2" crossorigin
+        href="https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundB.woff2">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  {% include "_icons.html" %}
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="brand" href="{{ url_for('pages.post_list') }}"><span class="brand-mark">{{ icon('logo') }}</span>AI 게시판 도우미</a>
+      <nav>
+        <a href="{{ url_for('pages.post_list') }}"
+           {% if request.endpoint in ('pages.post_list', 'pages.post_detail') %}class="active"{% endif %}>{{ icon('board') }}<span>게시글</span></a>
+        <a href="{{ url_for('pages.post_write') }}"
+           {% if request.endpoint == 'pages.post_write' %}class="active"{% endif %}>{{ icon('pen') }}<span>글쓰기</span></a>
+        <a href="{{ url_for('pages.assistant') }}"
+           {% if request.endpoint == 'pages.assistant' %}class="active"{% endif %}>{{ icon('spark') }}<span>AI 도우미</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+
+  <script src="{{ url_for('static', filename='api.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

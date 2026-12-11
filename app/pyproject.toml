@@ -1,0 +1,22 @@
+[project]
+name = "ai-board-helper"
+version = "0.1.0"
+description = "RAG, MCP, Agent를 붙인 AI 게시판 도우미"
+requires-python = ">=3.12"
+dependencies = [
+    "chromadb>=1.5.9",
+    "flask>=3.0",
+    "mcp>=2.3.0",
+    "openai>=3.66.0",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
