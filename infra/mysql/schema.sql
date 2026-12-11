@@ -2,6 +2,9 @@
 -- 실행: mysql -u root -p < infra/mysql/schema.sql
 -- ⚠ 기존 qna_board DB 가 있으면 DROP 됨 (개발용)
 
+-- 접속 문자셋을 utf8mb4 로 (docker 초기화 스크립트는 기본 latin1 이라 한글이 깨짐)
+SET NAMES utf8mb4;
+
 DROP DATABASE IF EXISTS qna_board;
 CREATE DATABASE qna_board DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE qna_board;
