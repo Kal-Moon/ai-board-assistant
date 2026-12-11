@@ -71,7 +71,7 @@ VS Code 에서는 검색창에 `TODO(D1` 을 입력하면 됩니다.
 ## 일정 / 체크리스트
 
 ### D1: 게시판 기본
-- [ ] `models/` tag.py → post.py → comment.py (그다음 category.py 의 relationship 주석 해제)
+- [o] `models/` tag.py → post.py → comment.py (그다음 category.py 의 relationship 주석 해제)
 - [ ] `serializers.py`
 - [ ] `services/` post_service → comment_service → tag_service
 - [ ] `api/` posts.py → comments.py → tags.py
