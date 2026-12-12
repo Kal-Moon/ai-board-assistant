@@ -9,14 +9,13 @@ bp = Blueprint("posts", __name__)
 @bp.get("")
 def list_posts():
     """
-    GET /api/posts?category_id=1&tag=flask&q=검색어&sort=latest&page=1&size=20
+    GET /api/posts?tag=flask&q=검색어&sort=latest&page=1&size=20
     """
-    category_id = request.args.get("category_id", type=int)
     tag = request.args.get("tag")
     q = request.args.get("q")
     sort = request.args.get("sort", "latest")
     page, size = get_page_args()
-    posts, total = post_service.list_posts(category_id, tag, q, sort, page, size)
+    posts, total = post_service.list_posts(tag, q, sort, page, size)
     
     return paginate_response([post_to_summary(p) for p in posts], total, page, size)
     
@@ -25,11 +24,10 @@ def list_posts():
 @bp.post("")
 def create_post():
     """POST /api/posts
-    body: {category_id, author_name, password, title, content, tags: ["flask", "cors"]}
+    body: {author_name, password, title, content, tags: ["flask", "cors"]}
     """
     data = request.get_json(silent=True) or {}
     post = post_service.create_post(
-        category_id=data.get("category_id"),
         author_name=data.get("author_name"),
         password=data.get("password"),
         title=data.get("title"),
@@ -51,7 +49,7 @@ def get_post(post_id):
 @bp.patch("/<int:post_id>")
 def update_post(post_id):
     """PATCH /api/posts/<id>
-    body: {password, title?, content?, category_id?, tags?}
+    body: {password, title?, content?, tags?}
     """
     data = request.get_json(silent=True) or {}
 
@@ -60,7 +58,6 @@ def update_post(post_id):
         password=data.get("password"),
         title=data.get("title"),
         content=data.get("content"),
-        category_id=data.get("category_id"),
         tags=data.get("tags"),
     )
     return post_to_detail(post)

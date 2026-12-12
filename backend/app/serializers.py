@@ -7,11 +7,6 @@
 """
 
 
-def category_to_dict(c) -> dict:
-
-    return {"category_id": c.category_id, "name": c.name}
-
-
 def tag_to_dict(t) -> dict:
 
     return {"tag_id" : t.tag_id, "name" : t.name}
@@ -20,12 +15,11 @@ def tag_to_dict(t) -> dict:
 
 def post_to_summary(p) -> dict:
     """목록용 (content 제외, 가볍게)
-    post_id, category(dict), author_name, title, view_count, like_count,
+    post_id, author_name, title, view_count, like_count,
     comment_count, tags(list[str]), is_resolved(accepted_comment_id 있으면 True), created_at
     """
     return {
         "post_id" : p.post_id,
-        "category" : category_to_dict(p.category),
         "author_name" : p.author_name,
         "title" : p.title,
         "view_count" : p.view_count,

@@ -1,4 +1,4 @@
-"""posts (post_id PK, category_id FK, author_name, password_hash,
+"""posts (post_id PK, author_name, password_hash,
           title, content, view_count DEFAULT 0, like_count DEFAULT 0,
           accepted_comment_id FK NULL,
           created_at, updated_at, deleted_at NULL)
@@ -12,12 +12,6 @@ class Post(TimestampMixin, SoftDeleteMixin, db.Model):
     __tablename__ = "posts"
 
     post_id = db.Column(db.Integer, primary_key=True)
-    category_id = db.Column(
-        db.Integer,
-        db.ForeignKey("categories.category_id"),
-        nullable=False,
-        index=True,
-    )
     author_name = db.Column(db.String(50), nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
     title = db.Column(db.String(200), nullable=False)
@@ -35,7 +29,6 @@ class Post(TimestampMixin, SoftDeleteMixin, db.Model):
         nullable=True
     )
 
-    category = db.relationship("Category", back_populates="posts")
     tags = db.relationship("Tag",
                            secondary=post_tags, backref=db.backref("posts", lazy="dynamic"))
     comments = db.relationship("Comment",

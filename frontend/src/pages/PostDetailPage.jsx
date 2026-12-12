@@ -97,7 +97,6 @@ export default function PostDetailPage() {
 
       <header className="post-detail-head">
         <div className="post-item-head">
-          <span className="badge">{post.category.name}</span>
           {post.is_resolved && <span className="badge badge-resolved">해결됨</span>}
         </div>
         <h2>{post.title}</h2>

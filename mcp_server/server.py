@@ -11,7 +11,7 @@ TODO(D4): 아래 뼈대 주석을 풀어서 구현
 #
 #
 # @mcp.tool()
-# def search_posts(query: str, category_id: int | None = None) -> list[dict]:
+# def search_posts(query: str, tag: str | None = None) -> list[dict]:
 #     """게시판에서 질문 글을 검색한다. ..."""
 #     # TODO(D4): GET {API_BASE}/posts?q=...
 #
@@ -23,8 +23,8 @@ TODO(D4): 아래 뼈대 주석을 풀어서 구현
 #
 #
 # @mcp.tool()
-# def list_categories() -> list[dict]:
-#     """카테고리 목록"""
+# def list_tags() -> list[dict]:
+#     """많이 쓰인 태그 목록 [{name, count}]"""
 #     # TODO(D4)
 #
 #

@@ -1,6 +1,6 @@
 import client from './client'
 
-// params: { category_id, tag, q, sort, page, size }  (undefined/null 인 값은 axios 가 쿼리에서 뺌)
+// params: { tag, q, sort, page, size }  (undefined/null 인 값은 axios 가 쿼리에서 뺌)
 // → { items, total, page, size, total_pages }
 export async function fetchPosts(params) {
   const res = await client.get('/posts', { params })
@@ -13,14 +13,14 @@ export async function fetchPost(postId) {
   return res.data
 }
 
-// data: { category_id, author_name, password, title, content, tags: [] }
+// data: { author_name, password, title, content, tags: [] }
 // → 생성된 글 (post_id 로 상세 페이지 이동)
 export async function createPost(data) {
   const res = await client.post('/posts', data)
   return res.data
 }
 
-// data: { password, title?, content?, category_id?, tags? }
+// data: { password, title?, content?, tags? }
 export async function updatePost(postId, data) {
   const res = await client.patch(`/posts/${postId}`, data)
   return res.data

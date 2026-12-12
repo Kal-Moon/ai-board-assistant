@@ -13,22 +13,22 @@ ai_agent/
 │       ├── config.py        설정 (.env 에서 읽음)                (완성)
 │       ├── extensions.py    db, cors 객체                        (완성)
 │       ├── serializers.py   모델 → 응답 dict                     TODO(D1)
-│       ├── models/          테이블 정의                          TODO(D1)  ★ category.py 예시
-│       ├── services/        비즈니스 로직 (Agent/MCP 가 재사용)  TODO(D1)  ★ category_service.py 예시
-│       ├── api/             라우트 (얇게)                        TODO(D1)  ★ categories.py 예시
+│       ├── models/          테이블 정의                          TODO(D1)
+│       ├── services/        비즈니스 로직 (Agent/MCP 가 재사용)  TODO(D1)
+│       ├── api/             라우트 (얇게)                        TODO(D1)
 │       ├── utils/           에러, 비밀번호 해시, 페이지네이션    (완성)
 │       └── ai/              llm / rag / agent / mcp_client       TODO(D2~D4)
 ├── frontend/                React (Vite)
 │   └── src/
-│       ├── api/             axios 호출 함수                      TODO(D1)  ★ categories.js 예시
-│       ├── components/      common / post / comment / agent      TODO(D1)  ★ CategoryTabs.jsx 예시
+│       ├── api/             axios 호출 함수                      TODO(D1)
+│       ├── components/      common / post / comment / agent      TODO(D1)
 │       ├── pages/           목록 / 상세 / 작성·수정              TODO(D1)
 │       ├── hooks/ utils/
 │       ├── App.jsx          라우트                               (완성)
 │       └── main.jsx                                              (완성)
 ├── mcp_server/              게시판 기능을 MCP 도구로 노출        TODO(D4)
 └── infra/
-    ├── mysql/schema.sql     DB 스키마 + 카테고리 초기 데이터     (완성)
+    ├── mysql/schema.sql     DB 스키마 (분류는 태그로만)        (완성)
     └── docker-compose.yml   로컬 MySQL (선택)
 ```
 
@@ -71,7 +71,7 @@ VS Code 에서는 검색창에 `TODO(D1` 을 입력하면 됩니다.
 ## 일정 / 체크리스트
 
 ### D1: 게시판 기본
-- [o] `models/` tag.py → post.py → comment.py (그다음 category.py 의 relationship 주석 해제)
+- [o] `models/` tag.py → post.py → comment.py
 - [o] `serializers.py`
 - [o] `services/` post_service → comment_service → tag_service
 - [o] `api/` posts.py → comments.py → tags.py
@@ -98,11 +98,10 @@ VS Code 에서는 검색창에 `TODO(D1` 을 입력하면 됩니다.
 
 | Method | URL | Body |
 |---|---|---|
-| GET | /api/categories | |
-| GET | /api/posts?category_id&tag&q&sort&page&size | |
-| POST | /api/posts | category_id, author_name, password, title, content, tags[] |
+| GET | /api/posts?tag&q&sort&page&size | |
+| POST | /api/posts | author_name, password, title, content, tags[] |
 | GET | /api/posts/:id | |
-| PATCH | /api/posts/:id | password, (title, content, category_id, tags) |
+| PATCH | /api/posts/:id | password, (title, content, tags) |
 | DELETE | /api/posts/:id | password |
 | POST | /api/posts/:id/verify-password | password |
 | POST | /api/posts/:id/like | |

@@ -15,12 +15,10 @@ def create_app(config_class=Config) -> Flask:
 
     from . import models  # noqa: F401  모든 모델 로드
 
-    from .api.categories import bp as categories_bp
     from .api.posts import bp as posts_bp
     from .api.comments import bp as comments_bp
     from .api.tags import bp as tags_bp
 
-    app.register_blueprint(categories_bp, url_prefix="/api/categories")
     app.register_blueprint(posts_bp, url_prefix="/api/posts")
     app.register_blueprint(comments_bp, url_prefix="/api")
     app.register_blueprint(tags_bp, url_prefix="/api/tags")

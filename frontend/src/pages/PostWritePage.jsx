@@ -18,7 +18,7 @@ export default function PostWritePage() {
 
   const post = state?.post
   const initialValues = post
-    ? { category_id: post.category.category_id, title: post.title, content: post.content, tags: post.tags }
+    ? { title: post.title, content: post.content, tags: post.tags }
     : {}
 
   // 실패하면 throw → PostForm 이 에러를 표시
@@ -28,8 +28,8 @@ export default function PostWritePage() {
       saveAuthor(values.author_name)
       navigate(`/posts/${created.post_id}`, { replace: true }) // 뒤로가기 시 작성 폼으로 안 돌아오게
     } else {
-      const { category_id, title, content, tags } = values
-      await updatePost(postId, { password: state.password, category_id, title, content, tags })
+      const { title, content, tags } = values
+      await updatePost(postId, { password: state.password, title, content, tags })
       navigate(`/posts/${postId}`, { replace: true })
     }
   }

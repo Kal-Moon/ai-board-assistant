@@ -1,10 +1,10 @@
 // 목록 페이지: /
-// 필터 상태(카테고리, 페이지, 검색어, 정렬, 태그)는 URL 쿼리에 둔다
-// → 새로고침, 뒤로가기, 링크 공유해도 같은 목록이 보임  (예: /?category_id=2&sort=likes&page=3)
+// 필터 상태(태그, 페이지, 검색어, 정렬)는 URL 쿼리에 둔다
+// → 새로고침, 뒤로가기, 링크 공유해도 같은 목록이 보임  (예: /?tag=운영체제&sort=likes&page=3)
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { fetchPosts } from '../api/posts'
-import CategoryTabs from '../components/common/CategoryTabs.jsx'
+import TagTabs from '../components/common/TagTabs.jsx'
 import PostListItem from '../components/post/PostListItem.jsx'
 import Pagination from '../components/common/Pagination.jsx'
 
@@ -18,7 +18,6 @@ const SORT_OPTIONS = [
 export default function PostListPage() {
   // 1. URL 쿼리 → 현재 필터 값
   const [searchParams, setSearchParams] = useSearchParams()
-  const categoryId = searchParams.get('category_id') ? Number(searchParams.get('category_id')) : null
   const page = Number(searchParams.get('page')) || 1
   const q = searchParams.get('q') || ''
   const sort = searchParams.get('sort') || 'latest'
@@ -38,7 +37,6 @@ export default function PostListPage() {
     setLoading(true)
     setError(null)
     fetchPosts({
-      category_id: categoryId ?? undefined,
       tag: tag || undefined,
       q: q || undefined,
       sort,
@@ -49,7 +47,7 @@ export default function PostListPage() {
       .catch((e) => { if (!ignore) setError(e.message) })
       .finally(() => { if (!ignore) setLoading(false) })
     return () => { ignore = true }
-  }, [categoryId, tag, q, sort, page])
+  }, [tag, q, sort, page])
 
   // URL 쿼리 갱신. 빈 값은 지우고, page 를 직접 주지 않으면 1페이지로 (필터가 바뀌면 처음부터)
   function updateParams(changes) {
@@ -73,7 +71,7 @@ export default function PostListPage() {
 
   return (
     <div>
-      <CategoryTabs selectedId={categoryId} onSelect={(id) => updateParams({ category_id: id })} />
+      <TagTabs selected={tag} onSelect={(t) => updateParams({ tag: t })} />
 
       {/* 3. 검색창 + 정렬 */}
       <div className="list-toolbar">
