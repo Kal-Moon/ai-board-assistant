@@ -17,7 +17,14 @@ class Config:
     CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
 
     # TODO(D2~D4): AI 관련 설정
-    LLM_API_KEY = os.getenv("LLM_API_KEY")
-    LLM_MODEL = os.getenv("LLM_MODEL")
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")  # genai.Client() 가 환경변수에서 자동으로 읽음
+    LLM_MODEL = os.getenv("LLM_MODEL") or "gemini-4-hydrogen"  # .env 에 비어 있어도 기본값 사용
     VECTOR_DB_PATH = os.getenv("VECTOR_DB_PATH", "./chroma_data")
+
+    # RAG 청킹 (app/ai/rag/chunker.py 참고)
+    CHUNK_SIZE = int(os.getenv("CHUNK_SIZE") or 800)      # 청크 최대 글자 수
+    CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP") or 100)  # 이어지는 청크끼리 겹치는 글자 수
+    CHUNK_MODE = os.getenv("CHUNK_MODE") or "split"       # split: 질문/답변 따로, single: 합쳐서
     MCP_SERVER_URL = os.getenv("MCP_SERVER_URL", "http://localhost:8001/mcp")
+
+    EMBED_MODEL = os.getenv("EMBED_MODEL")

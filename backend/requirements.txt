@@ -5,5 +5,7 @@ pymysql>=1.1
 cryptography          # needed for MySQL 8 default auth (caching_sha2_password)
 python-dotenv>=1.0
 
-# TODO(D2): RAG deps (e.g. chromadb, embedding/LLM SDK)
+# D2: RAG
+google-genai>=3.9
+chromadb>=1.5
 # TODO(D4): MCP client (e.g. mcp)
