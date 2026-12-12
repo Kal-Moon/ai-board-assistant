@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>게시글</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=2">
+</head>
+<body data-page="detail" data-post-id="{{ post_id }}">
+  <header class="top">
+    <a class="brand" href="/">정글 AI 게시판</a>
+    <nav>
+      <a href="/">게시판</a>
+      <a href="/posts/new">글쓰기</a>
+      <a href="/assistant">AI 도우미</a>
+      <a href="/monitor">AI 모니터 · MCP</a>
+      <button id="nav-back" type="button" class="top-btn" title="뒤로가기">←</button>
+      <button id="nav-refresh" type="button" class="top-btn" title="새로고침 (F5)">↻ 새로고침</button>
+    </nav>
+  </header>
+  <main>
+    <p id="status" class="status" role="status"></p>
+    <article id="post" hidden>
+      <div class="article-top">
+        <span class="post-badge" id="post-id-badge"></span>
+        <span class="meta"><span id="author"></span> · <time id="created"></time></span>
+        <button id="delete-post" type="button" class="btn-danger-ghost small" hidden>게시글 삭제</button>
+      </div>
+      <h1 id="title"></h1>
+      <p id="tags" class="tags"></p>
+      <div id="body" class="body"></div>
+    </article>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>AI 스레드 요약</h2>
+          <p class="muted small">Agent가 `summarize_thread` MCP tool로 본문과 댓글 흐름을 구조화합니다.</p>
+        </div>
+        <button id="summarize" type="button">AI 요약</button>
+      </div>
+      <div id="summary" class="result" aria-live="polite">
+        <p class="muted">버튼을 누르면 핵심 질문, 논의 흐름, 결론을 정리합니다.</p>
+      </div>
+    </section>
+
+    <section class="panel" id="related-section" hidden>
+      <div class="panel-head">
+        <div>
+          <h2>비슷한 게시글</h2>
+          <p class="muted small">저장된 RAG 벡터를 재사용해 계산합니다 (추가 LLM 호출 0회).</p>
+        </div>
+      </div>
+      <ul id="related-list" class="related-grid"></ul>
+    </section>
+
+    <section class="panel">
+      <h2>댓글 <span id="comment-count" class="count-pill"></span></h2>
+      <ol id="comments" class="comments"></ol>
+      <form id="comment-form" class="stack comment-form">
+        <label>작성자 <input name="author" maxlength="30" placeholder="예: student01" required></label>
+        <label>내용 <textarea name="body" maxlength="2000" rows="3" placeholder="댓글을 입력하면 RAG 인덱스에도 자동 반영됩니다." required></textarea></label>
+        <div class="actions">
+          <button type="submit">댓글 저장</button>
+        </div>
+        <p id="comment-status" class="status" role="status"></p>
+      </form>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

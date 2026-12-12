@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>정글 AI 게시판</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=2">
+</head>
+<body data-page="list">
+  <header class="top">
+    <a class="brand" href="/">정글 AI 게시판</a>
+    <nav>
+      <a href="/" class="active">게시판</a>
+      <a href="/posts/new">글쓰기</a>
+      <a href="/assistant">AI 도우미</a>
+      <a href="/monitor">AI 모니터 · MCP</a>
+      <button id="nav-back" type="button" class="top-btn" title="뒤로가기">←</button>
+      <button id="nav-refresh" type="button" class="top-btn" title="새로고침 (F5)">↻ 새로고침</button>
+    </nav>
+  </header>
+  <main>
+    <section class="hero-strip" id="stats-strip" aria-label="게시판 현황">
+      <div class="stat-card"><span class="stat-label">전체 게시글</span><strong id="stat-posts">-</strong></div>
+      <div class="stat-card"><span class="stat-label">최근 7일</span><strong id="stat-recent">-</strong></div>
+      <div class="stat-card"><span class="stat-label">RAG 인덱스</span><strong id="stat-index">-</strong></div>
+      <div class="stat-card"><span class="stat-label">MCP Tools</span><strong id="stat-mcp">-</strong></div>
+    </section>
+
+    <section class="panel compact">
+      <form id="search" class="filters">
+        <label>검색어 <input name="q" maxlength="100" placeholder="제목·본문 검색 또는 의미 검색 질문"></label>
+        <label>태그 <select name="tag"><option value="">전체 태그</option></select></label>
+        <label class="check"><input type="checkbox" name="recent"> 최근 7일</label>
+        <label class="check semantic-check" title="RAG 임베딩 + BM25 하이브리드 검색으로 의미가 비슷한 글을 찾습니다">
+          <input type="checkbox" name="semantic"> 의미 검색 (RAG)
+        </label>
+        <div class="filter-btns">
+          <button type="submit">찾기</button>
+          <button id="btn-quick-ai" type="button" class="btn-ai-accent" title="현재 게시판 목록 요약 + AI 도우미 바로 열기">AI 요약</button>
+        </div>
+      </form>
+      <div id="tag-chips" class="chip-bar" aria-label="인기 태그 빠른 필터"></div>
+    </section>
+
+    <section id="quick-ai-panel" class="panel quick-ai-panel" hidden aria-label="AI 요약 및 빠른 도우미">
+      <div class="panel-head">
+        <div>
+          <h2>AI 빠른 요약 &amp; 도우미 <span id="quick-cache-badge" class="badge-soft">신경망 캐시</span></h2>
+          <p class="muted small">질문과 답변을 백그라운드에서 요약·임베딩 저장해, 비슷한 질문은 LLM 호출 없이 즉시 답합니다.</p>
+        </div>
+        <div class="actions">
+          <button id="btn-resummarize" type="button" class="btn-secondary small">현재 목록 요약</button>
+          <a class="btn-ghost small" href="/assistant">전체 AI 도우미 →</a>
+          <button id="btn-close-quick-ai" type="button" class="btn-ghost small">닫기</button>
+        </div>
+      </div>
+
+      <div id="quick-summary-wrap" class="quick-summary-box" hidden>
+        <div class="quick-box-head">
+          <strong id="quick-summary-title">현재 목록 AI 요약</strong>
+          <span id="quick-summary-meta" class="pill pill-muted"></span>
+        </div>
+        <div id="quick-summary-body" class="answer small"></div>
+      </div>
+
+      <form id="quick-ask-form" class="quick-ask-bar">
+        <select name="mode" aria-label="AI 방식">
+          <option value="quick_rag" selected>빠른 RAG (신경망 캐시)</option>
+          <option value="agent">Agent + MCP</option>
+        </select>
+        <input name="question" maxlength="500" placeholder="게시판 내용 질문 또는 요청 (예: 프로세스와 스레드 차이, 이번 주 인기 주제)">
+        <button type="submit">질문하기</button>
+      </form>
+
+      <div id="quick-cache-wrap" class="quick-cache-wrap" hidden>
+        <span class="small muted">저장된 빠른 답변 (클릭 시 즉시 조회):</span>
+        <div id="quick-cache-chips" class="chip-bar"></div>
+      </div>
+
+      <p id="quick-ai-status" class="status small" role="status"></p>
+
+      <div id="quick-ai-result" class="quick-result-card" hidden>
+        <div class="meta-strip" id="quick-res-meta"></div>
+        <div id="quick-res-summary" class="quick-highlight" hidden></div>
+        <div id="quick-res-answer" class="answer"></div>
+        <div id="quick-res-refs-wrap" hidden>
+          <p class="small muted ref-label">참고 게시글</p>
+          <ul id="quick-res-refs" class="refs"></ul>
+        </div>
+      </div>
+    </section>
+
+    <div class="list-head">
+      <p id="status" class="status" role="status"></p>
+      <div class="quick-links">
+        <a class="btn-ghost" href="/assistant">AI에게 질문하기</a>
+        <a class="btn-primary" href="/posts/new">새 글 쓰기</a>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="posts">
+        <thead><tr><th>제목</th><th>작성자</th><th>태그</th><th>작성일</th><th>댓글</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </main>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

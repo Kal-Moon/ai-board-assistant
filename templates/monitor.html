@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 모니터 · MCP 워크벤치</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=2">
+</head>
+<body data-page="monitor">
+  <header class="top">
+    <a class="brand" href="/">정글 AI 게시판</a>
+    <nav>
+      <a href="/">게시판</a>
+      <a href="/posts/new">글쓰기</a>
+      <a href="/assistant">AI 도우미</a>
+      <a href="/monitor" class="active">AI 모니터 · MCP</a>
+      <button id="nav-back" type="button" class="top-btn" title="뒤로가기">←</button>
+      <button id="nav-refresh" type="button" class="top-btn" title="새로고침 (F5)">↻ 새로고침</button>
+    </nav>
+  </header>
+  <main>
+    <div class="page-intro">
+      <h1>AI 모니터 &amp; MCP 워크벤치</h1>
+      <p class="muted">RAG 인덱스 상태 점검, MCP Tool 7종 직접 호출 및 입력 검증 테스트, Agent·Tool 실행 로그를 한눈에 확인합니다.</p>
+    </div>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>RAG 인덱스 &amp; 모델 상태</h2>
+          <p class="muted small" id="mon-models">불러오는 중...</p>
+        </div>
+        <div class="actions">
+          <button id="btn-refresh" type="button" class="btn-secondary">새로고침</button>
+          <button id="btn-reindex" type="button">전체 배치 재인덱싱</button>
+        </div>
+      </div>
+      <div class="hero-strip compact-strip" id="mon-kpis">
+        <div class="stat-card"><span class="stat-label">인덱싱 완료</span><strong id="mk-indexed">-</strong></div>
+        <div class="stat-card"><span class="stat-label">총 Chunk</span><strong id="mk-chunks">-</strong></div>
+        <div class="stat-card"><span class="stat-label">근거 임계값</span><strong id="mk-ev">-</strong></div>
+        <div class="stat-card"><span class="stat-label">중복 임계값 (H/M)</span><strong id="mk-dup">-</strong></div>
+      </div>
+      <p id="reindex-status" class="status" role="status"></p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>MCP Tool 인터랙티브 테스트</h2>
+          <p class="muted small">`ai/mcp_tools.py`의 공통 래퍼(`run_tool`)로 입력 검증, 오류 응답, `tool_logs` 기록을 실시간 검증합니다.</p>
+        </div>
+      </div>
+      <div class="workbench-grid">
+        <div class="stack">
+          <label>MCP Tool 선택
+            <select id="mcp-select"></select>
+          </label>
+          <p id="mcp-desc" class="muted small"></p>
+          <label>Arguments (JSON)
+            <textarea id="mcp-args" rows="5" class="mono">{}</textarea>
+          </label>
+          <div class="actions">
+            <button id="mcp-run" type="button">Tool 실행</button>
+            <button id="mcp-sample-ok" type="button" class="btn-secondary">정상 예시</button>
+            <button id="mcp-sample-err" type="button" class="btn-ghost">검증 오류 예시</button>
+          </div>
+        </div>
+        <div class="stack">
+          <span class="small muted">실행 결과 JSON</span>
+          <pre id="mcp-output" class="code-box">Tool을 선택하고 실행해 보세요.</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>최근 Agent 실행 로그 (`agent_logs`)</h2>
+      <div id="agent-log-list" class="log-cards"></div>
+    </section>
+
+    <section class="panel">
+      <h2>최근 MCP Tool 호출 로그 (`tool_logs`)</h2>
+      <div class="table-wrap">
+        <table class="posts compact-table">
+          <thead><tr><th>시각</th><th>Trace</th><th>Tool</th><th>상태</th><th>소요(ms)</th><th>인자 / 오류</th></tr></thead>
+          <tbody id="tool-log-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

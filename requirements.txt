@@ -1,1 +1,5 @@
-flask>=3.0,<4
+# 버전은 설치 후 pip freeze 결과로 고정한다 (설계 §4.4). 이 저장소에서는 아직 설치하지 않았다.
+flask
+numpy
+mcp
+pytest

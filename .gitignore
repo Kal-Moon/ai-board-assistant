@@ -1,5 +1,9 @@
 .env
 board.db
 board.db-journal
+board.db-wal
+board.db-shm
+logs/
 __pycache__/
 .venv/
+.pytest_cache/

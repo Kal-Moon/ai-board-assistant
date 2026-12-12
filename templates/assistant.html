@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 도우미</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=2">
+</head>
+<body data-page="assistant">
+  <header class="top">
+    <a class="brand" href="/">정글 AI 게시판</a>
+    <nav>
+      <a href="/">게시판</a>
+      <a href="/posts/new">글쓰기</a>
+      <a href="/assistant" class="active">AI 도우미</a>
+      <a href="/monitor">AI 모니터 · MCP</a>
+      <button id="nav-back" type="button" class="top-btn" title="뒤로가기">←</button>
+      <button id="nav-refresh" type="button" class="top-btn" title="새로고침 (F5)">↻ 새로고침</button>
+    </nav>
+  </header>
+  <main>
+    <div class="page-intro">
+      <h1>AI 게시판 도우미</h1>
+      <p class="muted">하이브리드 RAG 질의응답과 6가지 요청 유형(질문답변·중복확인·글쓰기보조·댓글요약·운영자보조·주간리포트)을 지원하는 Agent를 실행합니다.</p>
+    </div>
+
+    <section class="panel">
+      <div class="preset-block">
+        <span class="small muted">원클릭 시연 프리셋</span>
+        <div id="presets" class="chip-bar"></div>
+      </div>
+      <form id="ask" class="stack">
+        <fieldset class="modes">
+          <legend>실행 방식</legend>
+          <label><input type="radio" name="mode" value="rag" checked> 게시판 질문 (RAG)</label>
+          <label><input type="radio" name="mode" value="agent"> 자율 요청 실행 (Agent + MCP)</label>
+        </fieldset>
+        <label>질문 또는 요청
+          <textarea name="question" rows="3" maxlength="500" placeholder="예: 프로세스와 스레드 차이를 설명한 글을 찾아줘 / 논쟁이 심한 댓글이 있는지 봐줘"></textarea>
+        </label>
+        <div class="actions">
+          <button type="submit">실행하기</button>
+        </div>
+      </form>
+      <p id="status" class="status" role="status"></p>
+    </section>
+
+    <section id="out" class="panel" hidden>
+      <div class="meta-strip" id="out-meta">
+        <span class="pill" id="out-type"></span>
+        <span class="pill" id="out-stop"></span>
+        <span class="pill pill-muted" id="out-perf"></span>
+        <span class="pill pill-warn" id="out-warn" hidden></span>
+      </div>
+      <div class="tool-bar">
+        <span class="small muted">사용한 tool:</span>
+        <div id="out-tools" class="tags"></div>
+      </div>
+
+      <h2>답변</h2>
+      <div id="out-answer" class="answer-box"></div>
+
+      <div id="out-trace-wrap" hidden>
+        <h2>Agent 실행 과정 (Trace)</h2>
+        <ol id="out-trace" class="trace-list"></ol>
+      </div>
+
+      <h2>참고 게시글 &amp; 근거</h2>
+      <ul id="out-refs" class="ref-cards"></ul>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

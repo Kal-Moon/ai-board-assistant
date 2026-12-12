@@ -1,0 +1,118 @@
+{
+  "request_type": "duplicate_check",
+  "answer": "LLM 호출이 실패해 지금까지 모은 tool 결과로만 답했습니다. (사유: Gemini 호출 실패 (30초 제한): TimeoutError: The read operation timed out)\n\n실행한 tool 결과:\n- detect_duplicate: 성공\n- suggest_tags: 실패 (execution_error)\n- get_post: 성공\n- get_post: 성공\n\n사용한 tool: detect_duplicate, suggest_tags, get_post\n실패한 tool: suggest_tags — EXECUTION_ERROR (LLMError: Gemini 호출 실패 (30초 제한): TimeoutError: The read operation timed out)",
+  "references": [
+    {
+      "post_id": 2,
+      "title": "문맥 교환(context switching) 비용은 왜 생기나요?"
+    },
+    {
+      "post_id": 1,
+      "title": "프로세스와 스레드는 무엇이 다른가요?"
+    },
+    {
+      "post_id": 3,
+      "title": "스레드끼리 정말 모든 메모리를 공유하나요?"
+    }
+  ],
+  "used_tools": [
+    "detect_duplicate",
+    "suggest_tags",
+    "get_post"
+  ],
+  "failures": [
+    {
+      "tool": "suggest_tags",
+      "error_code": "EXECUTION_ERROR",
+      "message": "LLMError: Gemini 호출 실패 (30초 제한): TimeoutError: The read operation timed out"
+    }
+  ],
+  "stop_reason": "llm_error",
+  "warnings": [],
+  "trace_id": "eb8aec83e294",
+  "steps": [
+    {
+      "step": 0,
+      "kind": "classify",
+      "type": "duplicate_check",
+      "by": "mode",
+      "post_id": null
+    },
+    {
+      "step": 1,
+      "kind": "model",
+      "tool": "detect_duplicate",
+      "args": {
+        "title": "",
+        "body": "프로세스와 스레드 차이를 공부했는데 문맥 교환 비용이 아직 헷갈립니다.\n이 질문을 게시판에 올려도 될까요?"
+      },
+      "status": "success",
+      "duration_ms": 812
+    },
+    {
+      "step": 1,
+      "kind": "model",
+      "tool": "suggest_tags",
+      "args": {
+        "title": "",
+        "body": "프로세스와 스레드 차이를 공부했는데 문맥 교환 비용이 아직 헷갈립니다.\n이 질문을 게시판에 올려도 될까요?"
+      },
+      "status": "execution_error",
+      "duration_ms": 30097
+    },
+    {
+      "step": 2,
+      "kind": "model",
+      "tool": "get_post",
+      "args": {
+        "post_id": 2
+      },
+      "status": "success",
+      "duration_ms": 7
+    },
+    {
+      "step": 2,
+      "kind": "model",
+      "tool": "get_post",
+      "args": {
+        "post_id": 1
+      },
+      "status": "success",
+      "duration_ms": 8
+    }
+  ],
+  "llm_calls": {
+    "chat": 4,
+    "embed": 1
+  },
+  "duration_ms": 81507,
+  "structured_result": {
+    "duplicate_level": "high",
+    "related_posts": [
+      {
+        "post_id": 2,
+        "title": "문맥 교환(context switching) 비용은 왜 생기나요?",
+        "score": 0.8076
+      },
+      {
+        "post_id": 1,
+        "title": "프로세스와 스레드는 무엇이 다른가요?",
+        "score": 0.7588
+      },
+      {
+        "post_id": 3,
+        "title": "스레드끼리 정말 모든 메모리를 공유하나요?",
+        "score": 0.7216
+      }
+    ],
+    "recommendation": "기존 글 #2에 댓글로 질문",
+    "improved_title": null,
+    "tags": null,
+    "used_tools": [
+      "detect_duplicate",
+      "suggest_tags",
+      "get_post"
+    ],
+    "reason": "실행한 tool 결과:\n- detect_duplicate: 성공\n- suggest_tags: 실패 (execution_error)\n- get_post: 성공\n- get_post: 성공"
+  }
+}

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>글쓰기 · AI 스튜디오</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=2">
+</head>
+<body data-page="new">
+  <header class="top">
+    <a class="brand" href="/">정글 AI 게시판</a>
+    <nav>
+      <a href="/">게시판</a>
+      <a href="/posts/new" class="active">글쓰기</a>
+      <a href="/assistant">AI 도우미</a>
+      <a href="/monitor">AI 모니터 · MCP</a>
+      <button id="nav-back" type="button" class="top-btn" title="뒤로가기">←</button>
+      <button id="nav-refresh" type="button" class="top-btn" title="새로고침 (F5)">↻ 새로고침</button>
+    </nav>
+  </header>
+  <main class="split">
+    <div class="stack">
+      <section class="panel draft-helper">
+        <div class="panel-head">
+          <div>
+            <h2>AI 초안 생성 <span class="badge-soft">MCP: create_post_draft</span></h2>
+            <p class="muted small">한 줄 주제만 적으면 질문·토론·회고 구조로 초안을 만들어 드립니다.</p>
+          </div>
+        </div>
+        <div class="draft-gen-row">
+          <input id="draft-topic" maxlength="200" placeholder="예: RAG에서 chunk size와 overlap 기준이 궁금함">
+          <select id="draft-style" aria-label="글 형식">
+            <option value="question">질문글</option>
+            <option value="discussion">토론글</option>
+            <option value="retrospective">회고글</option>
+          </select>
+          <button id="gen-draft" type="button" class="btn-secondary">초안 생성</button>
+        </div>
+        <p id="draft-gen-status" class="status small" role="status"></p>
+        <ul id="draft-checklist" class="checklist" hidden></ul>
+      </section>
+
+      <form id="post-form" class="panel stack">
+        <div class="panel-head">
+          <h1>새 게시글 작성</h1>
+          <button id="fill-demo-draft" type="button" class="btn-ghost small">시연 예시 채우기</button>
+        </div>
+        <label>제목 <input name="title" maxlength="100" placeholder="비워두고 'AI로 점검'을 누르면 개선 제목을 추천합니다"></label>
+        <label>작성자 <input name="author" maxlength="30" placeholder="예: student01"></label>
+        <label>본문 <textarea name="body" rows="9" maxlength="5000" placeholder="질문이나 학습 내용을 5자 이상 작성해 보세요."></textarea></label>
+        <label>태그 <input name="tags" placeholder="쉼표로 구분, 최대 5개 (예: 운영체제, 스레드)"></label>
+        <div class="actions">
+          <button id="review" type="button" disabled>AI로 점검</button>
+          <button id="apply" type="button" class="btn-secondary" disabled>제목/태그 적용</button>
+          <button id="save" type="submit" class="btn-success">게시글 저장</button>
+        </div>
+        <p id="save-status" class="status" role="status"></p>
+      </form>
+    </div>
+
+    <section class="panel review-panel" aria-labelledby="review-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="review-title">AI 점검 결과</h2>
+          <p class="muted small">통합 시나리오: 유사글 검색 → 상세 조회 → 중복 판단·제목/태그 제안</p>
+        </div>
+      </div>
+      <p id="review-status" class="status" role="status">본문을 5자 이상 쓰면 "AI로 점검"을 실행할 수 있습니다.</p>
+      <div id="review-cta" class="cta-banner" hidden></div>
+      <dl id="cells" class="cells" hidden>
+        <dt>중복 가능성</dt><dd id="cell-level"></dd>
+        <dt>관련 게시글</dt><dd id="cell-related"></dd>
+        <dt>새 글 / 댓글 제안</dt><dd id="cell-rec"></dd>
+        <dt>개선된 제목</dt><dd id="cell-title"></dd>
+        <dt>추천 태그</dt><dd id="cell-tags"></dd>
+        <dt>사용한 tool</dt><dd id="cell-tools"></dd>
+      </dl>
+      <details id="review-trace" hidden>
+        <summary>Agent 실행 단계 트레이스</summary>
+        <ol class="trace-list"></ol>
+      </details>
+      <details id="review-answer" hidden>
+        <summary>Agent 설명 전문</summary>
+        <div class="answer"></div>
+      </details>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+{
+  "request_type": "thread_summary",
+  "answer": "999번 게시글 요약 요청을 처리하는 과정에서 9999번 게시글이 없습니다라는 오류(NOT_FOUND)가 발생하여 summarize_thread 도구 호출이 실패하였습니다.\n\n사용한 tool: summarize_thread\n실패한 tool: summarize_thread — NOT_FOUND (9999번 게시글이 없습니다)",
+  "references": [],
+  "used_tools": [
+    "summarize_thread"
+  ],
+  "failures": [
+    {
+      "tool": "summarize_thread",
+      "error_code": "NOT_FOUND",
+      "message": "9999번 게시글이 없습니다"
+    }
+  ],
+  "stop_reason": "final_answer",
+  "warnings": [
+    "citation_mismatch: #999"
+  ],
+  "trace_id": "da68550fb95f",
+  "steps": [
+    {
+      "step": 0,
+      "kind": "classify",
+      "type": "thread_summary",
+      "by": "keyword",
+      "post_id": 9999
+    },
+    {
+      "step": 1,
+      "kind": "model",
+      "tool": "summarize_thread",
+      "args": {
+        "post_id": 9999
+      },
+      "status": "not_found",
+      "duration_ms": 5
+    }
+  ],
+  "llm_calls": {
+    "chat": 3,
+    "embed": 0
+  },
+  "duration_ms": 24077
+}
