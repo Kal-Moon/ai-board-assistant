@@ -1,8 +1,10 @@
 import argparse
 import math
 import os
+import re
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from dotenv import load_dotenv
 from google import genai
@@ -10,12 +12,14 @@ from google.genai import types
 
 from app.database import (
     delete_post_chunks,
+    ensure_fts_synced,
     get_post,
     init_db,
     list_all_chunks,
     list_all_post_ids,
     list_unindexed_post_ids,
     replace_post_chunks,
+    search_fts_trigram,
 )
 
 load_dotenv()
@@ -28,6 +32,10 @@ DEFAULT_CHUNK_SIZE = 500
 DEFAULT_CHUNK_OVERLAP = 100
 DEFAULT_TOP_K = 3
 DEFAULT_MIN_SCORE = 0.65
+RRF_K = 60
+HYBRID_VECTOR_FLOOR = 0.45
+
+SearchMode = Literal["hybrid", "vector"]
 
 INSUFFICIENT_EVIDENCE_MESSAGE = (
     "해당 질문은 게시판에 없는 내용이라 답변하기 어렵습니다. "
@@ -44,6 +52,95 @@ RAG_SYSTEM_PROMPT = """당신은 학습 게시판의 AI 도우미입니다.
 2. 답변에 근거가 된 게시글의 ID와 제목을 `[게시글 #ID: 제목]` 형식으로 명시하세요.
 3. 제공된 참고 게시글만으로 질문에 답할 근거가 부족하거나 게시판과 무관한 질문이면 다른 설명 없이 정확히 "해당 질문은 게시판에 없는 내용이라 답변하기 어렵습니다."라고만 답하세요."""
 
+_KOREAN_PARTICLES = (
+    "에서는",
+    "에서도",
+    "으로는",
+    "으로도",
+    "인가요",
+    "뭔가요",
+    "알려줘",
+    "설명해줘",
+    "궁금합니다",
+    "궁금해요",
+    "추천해줘",
+    "할까요",
+    "될까요",
+    "있나요",
+    "하나요",
+    "에서",
+    "으로",
+    "이란",
+    "까지",
+    "부터",
+    "처럼",
+    "은",
+    "는",
+    "이",
+    "가",
+    "을",
+    "를",
+    "의",
+    "에",
+    "로",
+    "와",
+    "과",
+    "도",
+    "만",
+    "랑",
+)
+
+_QUERY_STOPWORDS = {
+    "뭐야",
+    "뭔가요",
+    "무엇",
+    "어떻게",
+    "언제",
+    "어디",
+    "누구",
+    "알려줘",
+    "설명해줘",
+    "궁금합니다",
+    "궁금해요",
+    "추천해줘",
+    "있나요",
+    "인가요",
+    "할까요",
+    "될까요",
+    "하나요",
+    "안녕하세요",
+    "안녕",
+    "관련",
+    "대해",
+    "대한",
+    "내용",
+    "질문",
+    "답변",
+    "차이",
+    "이유",
+    "방법",
+    "정리",
+    "비교",
+    "사용",
+    "경우",
+    "때문",
+    "어느",
+    "어떤",
+    "무슨",
+    "이거",
+    "저거",
+    "그거",
+    "게시글",
+    "게시판",
+    "추천",
+    "설명",
+    "알려",
+    "주세요",
+    "해주세요",
+}
+
+_TOKEN_PATTERN = re.compile(r"-?[a-zA-Z0-9][a-zA-Z0-9._+-]*|[가-힣]+")
+
 
 class RagConfigError(RuntimeError):
     """Raised when required LLM API configuration is missing."""
@@ -53,9 +150,20 @@ class RagRuntimeError(RuntimeError):
     """Raised when an upstream LLM or embedding API call fails."""
 
 
+def get_api_key() -> str:
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    google_key = os.getenv("GOOGLE_API_KEY", "").strip()
+    if gemini_key and gemini_key != "your_api_key_here" and gemini_key.startswith("AIza"):
+        return gemini_key
+    if google_key and google_key != "your_api_key_here":
+        return google_key
+    if gemini_key and gemini_key != "your_api_key_here":
+        return gemini_key
+    return ""
+
+
 def has_gemini_api_key() -> bool:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    return bool(api_key) and api_key != "your_api_key_here"
+    return bool(get_api_key())
 
 
 def get_chat_model() -> str:
@@ -80,11 +188,12 @@ def get_min_score() -> float:
 
 
 def get_gemini_client() -> genai.Client:
-    if not has_gemini_api_key():
+    api_key = get_api_key()
+    if not api_key:
         raise RagConfigError(
             "GEMINI_API_KEY가 설정되지 않았습니다. .env 파일에 Google AI Studio에서 발급받은 무료 API 키를 입력해 주세요."
         )
-    return genai.Client(api_key=os.getenv("GEMINI_API_KEY", "").strip())
+    return genai.Client(api_key=api_key)
 
 
 def ask_llm(prompt: str, system_prompt: str | None = None) -> str:
@@ -106,6 +215,13 @@ def ask_llm(prompt: str, system_prompt: str | None = None) -> str:
     return (response.text or "").strip()
 
 
+def _parse_retry_delay_seconds(error_text: str, default: float = 62.0) -> float:
+    match = re.search(r"retry in\s+(\d+(?:\.\d+)?)s", error_text, re.IGNORECASE)
+    if match:
+        return min(max(float(match.group(1)) + 2.0, 5.0), 90.0)
+    return default
+
+
 def embed_texts(
     texts: list[str],
     task_type: str = "RETRIEVAL_DOCUMENT",
@@ -120,19 +236,27 @@ def embed_texts(
         output_dimensionality=DEFAULT_EMBEDDING_DIM,
     )
 
+    batch_size = min(EMBED_BATCH_SIZE, 80)
     vectors: list[list[float]] = []
-    try:
-        for i in range(0, len(texts), EMBED_BATCH_SIZE):
-            batch = texts[i : i + EMBED_BATCH_SIZE]
-            response = client.models.embed_content(
-                model=model,
-                contents=batch,
-                config=config,
-            )
-            embeddings = response.embeddings or []
-            vectors.extend(list(item.values or []) for item in embeddings)
-    except Exception as exc:
-        raise RagRuntimeError(f"Gemini 임베딩 생성 중 오류가 발생했습니다: {exc}") from exc
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i : i + batch_size]
+        for attempt in range(4):
+            try:
+                response = client.models.embed_content(
+                    model=model,
+                    contents=batch,
+                    config=config,
+                )
+                embeddings = response.embeddings or []
+                vectors.extend(list(item.values or []) for item in embeddings)
+                break
+            except Exception as exc:
+                err_text = str(exc)
+                if "429" in err_text and "RESOURCE_EXHAUSTED" in err_text and attempt < 3:
+                    delay = _parse_retry_delay_seconds(err_text)
+                    time.sleep(delay)
+                    continue
+                raise RagRuntimeError(f"Gemini 임베딩 생성 중 오류가 발생했습니다: {exc}") from exc
 
     return vectors
 
@@ -276,12 +400,16 @@ def reindex_all(db_path: Path | None = None) -> dict[str, int]:
 
 
 def ensure_indexed(db_path: Path | None = None) -> dict[str, int]:
-    """Lazily index any posts that do not yet exist in post_chunks."""
+    """Lazily index any posts missing from post_chunks and keep FTS5 synchronized."""
     init_db(db_path=db_path)
     missing_ids = list_unindexed_post_ids(db_path=db_path)
-    if not missing_ids:
-        return {"indexed_posts": 0, "indexed_chunks": 0}
-    return index_posts(missing_ids, db_path=db_path)
+    result = (
+        index_posts(missing_ids, db_path=db_path)
+        if missing_ids
+        else {"indexed_posts": 0, "indexed_chunks": 0}
+    )
+    ensure_fts_synced(db_path=db_path)
+    return result
 
 
 def try_sync_post_index(post_id: int, db_path: Path | None = None) -> bool:
@@ -313,36 +441,197 @@ def cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
     return dot / (norm_a * norm_b)
 
 
+def _strip_korean_particle(token: str) -> str:
+    for suffix in _KOREAN_PARTICLES:
+        if token.endswith(suffix) and len(token) - len(suffix) >= 2:
+            return token[: -len(suffix)]
+    return token
+
+
+def extract_query_terms(query: str) -> list[str]:
+    """Extract normalized search terms for SQLite FTS5 keyword retrieval."""
+    raw_tokens = _TOKEN_PATTERN.findall(query)
+    terms: list[str] = []
+    seen: set[str] = set()
+
+    for raw in raw_tokens:
+        is_korean = bool(re.fullmatch(r"[가-힣]+", raw))
+        token = _strip_korean_particle(raw) if is_korean else raw
+        lowered = token.lower()
+
+        if len(lowered) < 2:
+            continue
+        if lowered in _QUERY_STOPWORDS:
+            continue
+        if lowered not in seen:
+            seen.add(lowered)
+            terms.append(token)
+
+    return terms
+
+
+def _matches_short_term(text_lower: str, term_lower: str) -> bool:
+    if re.fullmatch(r"[가-힣]+", term_lower):
+        return term_lower in text_lower
+    pattern = rf"(?<![a-z0-9]){re.escape(term_lower)}(?![a-z0-9])"
+    return bool(re.search(pattern, text_lower))
+
+
+def _search_keyword_ranks(
+    query: str,
+    stored_chunks: list[dict[str, Any]],
+    limit: int,
+    db_path: Path | None = None,
+) -> dict[int, int]:
+    """Return {chunk_id: 1-based keyword rank} using SQLite FTS5 trigram BM25 + short-term match."""
+    terms = extract_query_terms(query)
+    if not terms:
+        return {}
+
+    trigram_terms = [t for t in terms if len(t) >= 3]
+    short_terms = [t.lower() for t in terms if len(t) == 2]
+
+    fts_rows = search_fts_trigram(trigram_terms, limit=limit, db_path=db_path)
+    bm25_by_id: dict[int, float] = {row["chunk_id"]: row["bm25_score"] for row in fts_rows}
+
+    chunk_by_id = {int(c["id"]): c for c in stored_chunks}
+    candidate_ids: set[int] = set(bm25_by_id.keys())
+
+    if short_terms:
+        for chunk in stored_chunks:
+            text_lower = f"{chunk['post_title']}\n{chunk['content']}".lower()
+            if any(_matches_short_term(text_lower, term) for term in short_terms):
+                candidate_ids.add(int(chunk["id"]))
+
+    if not candidate_ids:
+        return {}
+
+    scored_candidates: list[tuple[int, int, float]] = []
+    lowered_terms = [t.lower() for t in terms]
+    for cid in candidate_ids:
+        chunk = chunk_by_id.get(cid)
+        if chunk is None:
+            continue
+        text_lower = f"{chunk['post_title']}\n{chunk['content']}".lower()
+        match_count = sum(
+            1
+            for term in lowered_terms
+            if (term in text_lower if len(term) >= 3 else _matches_short_term(text_lower, term))
+        )
+        if match_count == 0:
+            continue
+        bm25_val = bm25_by_id.get(cid, 0.0)
+        scored_candidates.append((cid, match_count, bm25_val))
+
+    # Higher distinct term matches first, then stronger (more negative) FTS5 BM25 score.
+    scored_candidates.sort(key=lambda item: (-item[1], item[2]))
+    return {cid: rank for rank, (cid, _, _) in enumerate(scored_candidates[:limit], start=1)}
+
+
 def search_chunks(
     query: str,
     top_k: int = DEFAULT_TOP_K,
     min_score: float | None = None,
     db_path: Path | None = None,
+    mode: SearchMode = "hybrid",
+    query_embedding: list[float] | None = None,
 ) -> list[dict[str, Any]]:
-    """Embed the query and return top-k chunks above min_score."""
+    """
+    Search stored board chunks.
+    - mode='vector': cosine similarity >= min_score only.
+    - mode='hybrid': Vector cosine similarity + SQLite FTS5 keyword search fused with RRF (k=60).
+    """
     threshold = get_min_score() if min_score is None else min_score
     ensure_indexed(db_path=db_path)
     stored_chunks = list_all_chunks(db_path=db_path)
     if not stored_chunks:
         return []
 
-    query_embedding = embed_texts([query], task_type="RETRIEVAL_QUERY")[0]
-    scored: list[dict[str, Any]] = []
-    for chunk in stored_chunks:
-        score = cosine_similarity(query_embedding, chunk["embedding"])
-        if score >= threshold:
-            scored.append(
-                {
-                    "post_id": chunk["post_id"],
-                    "title": chunk["post_title"],
-                    "chunk_index": chunk["chunk_index"],
-                    "content": chunk["content"],
-                    "score": round(score, 4),
-                }
-            )
+    q_vec = (
+        query_embedding
+        if query_embedding is not None
+        else embed_texts([query], task_type="RETRIEVAL_QUERY")[0]
+    )
 
-    scored.sort(key=lambda item: item["score"], reverse=True)
-    return scored[:top_k]
+    vector_scored: list[tuple[dict[str, Any], float]] = [
+        (chunk, cosine_similarity(q_vec, chunk["embedding"]))
+        for chunk in stored_chunks
+    ]
+    vector_scored.sort(key=lambda item: item[1], reverse=True)
+
+    if mode == "vector":
+        hits = [
+            {
+                "post_id": chunk["post_id"],
+                "title": chunk["post_title"],
+                "chunk_index": chunk["chunk_index"],
+                "content": chunk["content"],
+                "score": round(score, 4),
+                "vector_score": round(score, 4),
+            }
+            for chunk, score in vector_scored
+            if score >= threshold
+        ]
+        return hits[:top_k]
+
+    candidate_limit = max(top_k * 5, 20)
+    vector_ranks: dict[int, int] = {}
+    vector_score_by_id: dict[int, float] = {}
+    chunk_by_id: dict[int, dict[str, Any]] = {}
+
+    for rank, (chunk, score) in enumerate(vector_scored, start=1):
+        cid = int(chunk["id"])
+        chunk_by_id[cid] = chunk
+        vector_score_by_id[cid] = score
+        if rank <= candidate_limit and score >= threshold:
+            vector_ranks[cid] = rank
+
+    fts_ranks = _search_keyword_ranks(
+        query=query,
+        stored_chunks=stored_chunks,
+        limit=candidate_limit,
+        db_path=db_path,
+    )
+
+    # Keep keyword candidates only if they aren't total vector gibberish (or if vector had no hit, require floor).
+    valid_fts_ranks = {
+        cid: rank
+        for cid, rank in fts_ranks.items()
+        if vector_score_by_id.get(cid, 0.0) >= HYBRID_VECTOR_FLOOR
+    }
+
+    candidate_ids = set(vector_ranks.keys()) | set(valid_fts_ranks.keys())
+    if not candidate_ids:
+        return []
+
+    # Also record vector rank for FTS-rescued candidates within candidate_limit for fair RRF fusion.
+    all_vector_rank = {int(chunk["id"]): rank for rank, (chunk, _) in enumerate(vector_scored, start=1)}
+
+    fused: list[dict[str, Any]] = []
+    for cid in candidate_ids:
+        v_rank = vector_ranks.get(cid)
+        if v_rank is None and all_vector_rank.get(cid, candidate_limit + 1) <= candidate_limit:
+            v_rank = all_vector_rank[cid]
+        f_rank = valid_fts_ranks.get(cid)
+
+        rrf_score = (1.0 / (RRF_K + v_rank) if v_rank is not None else 0.0) + (
+            1.0 / (RRF_K + f_rank) if f_rank is not None else 0.0
+        )
+        chunk = chunk_by_id[cid]
+        fused.append(
+            {
+                "post_id": chunk["post_id"],
+                "title": chunk["post_title"],
+                "chunk_index": chunk["chunk_index"],
+                "content": chunk["content"],
+                "score": round(rrf_score, 4),
+                "vector_score": round(vector_score_by_id.get(cid, 0.0), 4),
+                "fts_rank": f_rank,
+            }
+        )
+
+    fused.sort(key=lambda item: (item["score"], item["vector_score"]), reverse=True)
+    return fused[:top_k]
 
 
 def _is_insufficient_evidence(answer: str) -> bool:
@@ -354,6 +643,7 @@ def ask_rag(
     top_k: int = DEFAULT_TOP_K,
     min_score: float | None = None,
     db_path: Path | None = None,
+    mode: SearchMode = "hybrid",
 ) -> dict[str, Any]:
     """Answer a question using Top-k retrieved board chunks with source citations."""
     hits = search_chunks(
@@ -361,6 +651,7 @@ def ask_rag(
         top_k=top_k,
         min_score=min_score,
         db_path=db_path,
+        mode=mode,
     )
     if not hits:
         return {
@@ -406,11 +697,17 @@ def ask_rag(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Minimal Gemini RAG CLI for AI Board Assistant.")
+    parser = argparse.ArgumentParser(description="Hybrid Gemini RAG CLI for AI Board Assistant.")
     parser.add_argument("--ping", metavar="PROMPT", help="단순 Gemini LLM API 호출 테스트")
     parser.add_argument("--reindex", action="store_true", help="전체 게시글 RAG 인덱스 재구축")
     parser.add_argument("--ask", metavar="QUESTION", help="RAG 기반 질의응답 테스트")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="Top-k 검색 개수")
+    parser.add_argument(
+        "--mode",
+        choices=("hybrid", "vector"),
+        default="hybrid",
+        help="검색 모드 (hybrid: Vector+FTS5+RRF, vector: Vector 단독)",
+    )
     args = parser.parse_args()
 
     if args.ping:
@@ -426,7 +723,7 @@ def main() -> None:
         return
 
     if args.ask:
-        result = ask_rag(args.ask, top_k=args.top_k)
+        result = ask_rag(args.ask, top_k=args.top_k, mode=args.mode)
         print("=== 답변 ===")
         print(result["answer"])
         print("\n=== 참고 게시글 ===")

@@ -86,6 +86,14 @@ def init_db(db_path: Path | None = None) -> None:
                 FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
             );
 
+            CREATE VIRTUAL TABLE IF NOT EXISTS post_chunks_fts USING fts5(
+                chunk_id UNINDEXED,
+                post_id UNINDEXED,
+                post_title,
+                content,
+                tokenize = 'trigram'
+            );
+
             CREATE INDEX IF NOT EXISTS idx_comments_post_id ON comments(post_id);
             CREATE INDEX IF NOT EXISTS idx_post_tags_tag_id ON post_tags(tag_id);
             CREATE INDEX IF NOT EXISTS idx_post_chunks_post_id ON post_chunks(post_id);
@@ -294,12 +302,14 @@ def update_post(
 
 def delete_post(post_id: int, db_path: Path | None = None) -> bool:
     with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM post_chunks_fts WHERE post_id = ?", (post_id,))
         cursor = conn.execute("DELETE FROM posts WHERE id = ?", (post_id,))
         return cursor.rowcount > 0
 
 
 def delete_post_chunks(post_id: int, db_path: Path | None = None) -> None:
     with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM post_chunks_fts WHERE post_id = ?", (post_id,))
         conn.execute("DELETE FROM post_chunks WHERE post_id = ?", (post_id,))
 
 
@@ -312,16 +322,78 @@ def replace_post_chunks(
 ) -> int:
     timestamp = datetime.now().isoformat(timespec="seconds")
     with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM post_chunks_fts WHERE post_id = ?", (post_id,))
         conn.execute("DELETE FROM post_chunks WHERE post_id = ?", (post_id,))
         for idx, (content, vector) in enumerate(zip(chunks, embeddings)):
-            conn.execute(
+            cursor = conn.execute(
                 """
                 INSERT INTO post_chunks (post_id, post_title, chunk_index, content, embedding, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (post_id, post_title, idx, content, json.dumps(vector), timestamp),
             )
+            chunk_id = int(cursor.lastrowid)
+            conn.execute(
+                """
+                INSERT INTO post_chunks_fts (chunk_id, post_id, post_title, content)
+                VALUES (?, ?, ?, ?)
+                """,
+                (chunk_id, post_id, post_title, content),
+            )
     return len(chunks)
+
+
+def ensure_fts_synced(db_path: Path | None = None) -> None:
+    """Backfill post_chunks_fts if existing post_chunks rows are not yet in FTS5."""
+    with get_connection(db_path) as conn:
+        chunk_count = conn.execute("SELECT COUNT(*) FROM post_chunks").fetchone()[0]
+        fts_count = conn.execute("SELECT COUNT(*) FROM post_chunks_fts").fetchone()[0]
+        if chunk_count == fts_count:
+            return
+        conn.execute("DELETE FROM post_chunks_fts")
+        conn.execute(
+            """
+            INSERT INTO post_chunks_fts (chunk_id, post_id, post_title, content)
+            SELECT id, post_id, post_title, content
+            FROM post_chunks
+            ORDER BY id ASC
+            """
+        )
+
+
+def search_fts_trigram(
+    terms: list[str],
+    limit: int = 20,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Search post_chunks_fts with FTS5 trigram BM25 for terms of length >= 3."""
+    valid_terms = [t.replace('"', "").strip() for t in terms if len(t.strip()) >= 3]
+    if not valid_terms:
+        return []
+
+    fts_query = " OR ".join(f'"{term}"' for term in valid_terms)
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT chunk_id, post_id, post_title, content, bm25(post_chunks_fts) AS bm25_score
+            FROM post_chunks_fts
+            WHERE post_chunks_fts MATCH ?
+            ORDER BY bm25_score ASC
+            LIMIT ?
+            """,
+            (fts_query, limit),
+        ).fetchall()
+
+    return [
+        {
+            "chunk_id": int(row["chunk_id"]),
+            "post_id": int(row["post_id"]),
+            "post_title": row["post_title"],
+            "content": row["content"],
+            "bm25_score": float(row["bm25_score"]),
+        }
+        for row in rows
+    ]
 
 
 def list_all_chunks(db_path: Path | None = None) -> list[dict[str, Any]]:
@@ -365,4 +437,5 @@ def list_unindexed_post_ids(db_path: Path | None = None) -> list[int]:
             """
         ).fetchall()
     return [int(row["id"]) for row in rows]
+
 

@@ -124,7 +124,7 @@ def api_create_comment(post_id: int, payload: CommentCreate):
 @app.post("/api/rag/ask", response_model=RagAskResponse)
 def api_rag_ask(payload: RagAskRequest):
     try:
-        return ask_rag(question=payload.question, top_k=payload.top_k)
+        return ask_rag(question=payload.question, top_k=payload.top_k, mode=payload.mode)
     except RagConfigError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

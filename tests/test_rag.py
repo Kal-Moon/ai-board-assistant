@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import rag
-from app.database import list_all_chunks
+from app.database import list_all_chunks, search_fts_trigram
 from app.main import app
 from app.seed import seed_database
 
@@ -27,6 +27,7 @@ def rag_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     db_file = tmp_path / "test_rag.db"
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     seed_database(db_path=db_file)
 
     captured_task_types: list[str] = []
@@ -86,6 +87,16 @@ def test_cosine_similarity_basic():
     assert rag.cosine_similarity([0.0, 0.0], [1.0, 1.0]) == 0.0
 
 
+def test_extract_query_terms_strips_korean_particles_and_preserves_acronyms():
+    terms = rag.extract_query_terms("프로세스와 스레드에서 CR3 레지스터와 422 코드가 뭐야?")
+    lowered = [t.lower() for t in terms]
+    assert "프로세스" in lowered
+    assert "스레드" in lowered
+    assert "cr3" in lowered
+    assert "422" in lowered
+    assert "뭐야" not in lowered
+
+
 def test_rag_ask_returns_grounded_answer_and_sources(rag_client):
     test_client, db_file, captured_prompts, captured_task_types = rag_client
 
@@ -102,16 +113,39 @@ def test_rag_ask_returns_grounded_answer_and_sources(rag_client):
     assert all("post_id" in src and "title" in src for src in data["sources"])
     assert any("스레드" in src["title"] for src in data["sources"])
 
-    # Verify seed posts were indexed with RETRIEVAL_DOCUMENT and query with RETRIEVAL_QUERY
     chunks = list_all_chunks(db_path=db_file)
     assert len(chunks) >= 30
     assert "RETRIEVAL_DOCUMENT" in captured_task_types
     assert "RETRIEVAL_QUERY" in captured_task_types
 
-    # Verify question + retrieved context were passed to LLM
     assert len(captured_prompts) == 1
     assert "프로세스와 스레드 컨텍스트 차이가 뭐야?" in captured_prompts[0]["prompt"]
     assert "[참고 1 |" in captured_prompts[0]["prompt"]
+
+
+def test_hybrid_search_boosts_exact_keyword_match_over_vector_only(rag_client):
+    _, db_file, _, _ = rag_client
+
+    # In fake_embed_texts, "CR3" is not in KEYWORDS, while "프로세스" matches multiple OS posts equally.
+    # Vector-only scores post #1 higher or tied, whereas hybrid FTS5+RRF boosts post #2 containing "CR3".
+    hybrid_hits = rag.search_chunks(
+        "프로세스 CR3 레지스터",
+        top_k=3,
+        db_path=db_file,
+        mode="hybrid",
+    )
+    assert len(hybrid_hits) >= 1
+    assert "컨텍스트 스위칭" in hybrid_hits[0]["title"]
+    assert hybrid_hits[0]["fts_rank"] == 1
+
+    # Also verify vector mode works cleanly via API
+    vector_hits = rag.search_chunks(
+        "프로세스와 스레드 컨텍스트",
+        top_k=3,
+        db_path=db_file,
+        mode="vector",
+    )
+    assert len(vector_hits) >= 1
 
 
 def test_rag_ask_returns_insufficient_evidence_for_unrelated_question(rag_client):
@@ -168,6 +202,7 @@ def test_index_sync_on_create_update_comment_and_delete(rag_client):
     chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
     assert len(chunks) == 1
     assert chunks[0]["post_title"] == "마라탕 맛집 정리"
+    assert any(r["post_id"] == post_id for r in search_fts_trigram(["마라탕"], db_path=db_file))
 
     comment_res = test_client.post(
         f"/api/posts/{post_id}/comments",
@@ -176,6 +211,7 @@ def test_index_sync_on_create_update_comment_and_delete(rag_client):
     assert comment_res.status_code == 201
     chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
     assert "마라탕 2단계 추천합니다." in chunks[0]["content"]
+    assert any(r["post_id"] == post_id for r in search_fts_trigram(["2단계"], db_path=db_file))
 
     update_res = test_client.put(
         f"/api/posts/{post_id}",
@@ -190,12 +226,14 @@ def test_index_sync_on_create_update_comment_and_delete(rag_client):
     assert delete_res.status_code == 204
     chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
     assert chunks == []
+    assert not any(r["post_id"] == post_id for r in search_fts_trigram(["마라탕"], db_path=db_file))
 
 
 def test_rag_ask_returns_503_when_api_key_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     db_file = tmp_path / "no_key.db"
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     seed_database(db_path=db_file)
 
     with TestClient(app) as test_client:

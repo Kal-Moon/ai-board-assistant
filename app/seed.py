@@ -25,6 +25,7 @@ def seed_database(
         if reset:
             conn.executescript(
                 """
+                DELETE FROM post_chunks_fts;
                 DELETE FROM post_chunks;
                 DELETE FROM post_tags;
                 DELETE FROM comments;
