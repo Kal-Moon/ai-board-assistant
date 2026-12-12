@@ -20,7 +20,7 @@ ai-board-assistant/
 | Backend | Flask 3 |
 | DB | SQLite (`posts`, `comments`, `tags`, `post_tags`, `tool_logs`, `agent_logs`) |
 | LLM | Google Gemini (`google-genai` SDK, 기본 모델 `gemini-3.5-flash-lite`, 무료 등급) |
-| Embedding / Vector | **로컬 TF-IDF** (한글 2-gram + 단어) + numpy 코사인 유사도 |
+| Embedding / Vector | **Gemini 의미 임베딩** (`gemini-embedding-001`) + numpy 코사인 유사도. 쓸 수 없으면 **로컬 TF-IDF** (한글 2-gram + 단어) |
 | MCP | `mcp` Python SDK 2.x `MCPServer` (stdio) |
 
 ## 3. 실행 방법과 환경 변수
@@ -36,6 +36,7 @@ python app/app.py             # http://localhost:5000  (PORT 환경 변수로 �
 |---|---|---|
 | `GEMINI_API_KEY` | 없음 | Gemini 호출용 (환경 변수 또는 리포 루트의 `.env`). **없거나 한도 초과면 규칙 기반 fallback**으로 동작 |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | 사용할 Gemini 모델 |
+| `GEMINI_EMBED_MODEL` | `gemini-embedding-001` | 검색용 임베딩 모델. 바꾸면 `app/rag.py`의 `LIMITS`도 다시 맞춰야 함 |
 | `PORT` | `5000` | Flask 포트 |
 | `BOARD_DB` | `app/board.db` | SQLite 파일 경로 |
 
@@ -47,6 +48,7 @@ Windows에서 한글 출력이 깨지면 `$env:PYTHONUTF8 = "1"`을 먼저 설�
 python app/tests/test_tools.py      # tool 검증/오류/로그, Agent 가드, 분류 (임시 DB, API 키 불필요)
 python app/tests/mcp_client.py      # 실제 MCP 프로토콜(stdio)로 tool 목록 조회 + 호출
 python app/tests/run_questions.py   # 테스트 질문 5개 + 통합 시나리오 -> app/tests/results.md
+python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 검색 성능 비교 (--embedding: 의미 임베딩)
 ```
 
 ## 4. 웹 화면 설명
@@ -54,7 +56,7 @@ python app/tests/run_questions.py   # 테스트 질문 5개 + 통합 시나리�
 | 화면 | 주소 | 기능 |
 |---|---|---|
 | 게시글 목록 | `#/` | 제목, 댓글 수, 작성자, 태그, 작성일 |
-| 게시글 상세 | `#/post/:id` | 본문, 태그, 댓글 + 댓글 작성, **AI 요약** 버튼 (`summarize_thread`) |
+| 게시글 상세 | `#/post/:id` | 본문, 태그, 댓글 + 댓글 작성, **AI 요약** 버튼 (`summarize_thread`), **비슷한 글** 최대 3개 |
 | 게시글 작성 | `#/new` | 제목, 작성자, 태그, 본문 입력 → 저장, **AI로 점검** 버튼 (Agent) |
 | AI 도우미 | `#/ai` | 질문 입력, **RAG 질문**(답변 + 참고 게시글 + 유사도) / **Agent 실행**(답변 + 사용 tool + 실행 단계) |
 
@@ -64,6 +66,7 @@ python app/tests/run_questions.py   # 테스트 질문 5개 + 통합 시나리�
 |---|---|---|
 | GET | `/api/posts` | 게시글 목록 |
 | GET | `/api/posts/<id>` | 게시글 상세 (댓글 포함) |
+| GET | `/api/posts/<id>/similar` | 비슷한 글 최대 3개 `[{id, title, score, mode}]` |
 | POST | `/api/posts` | 게시글 작성 `{title, body, author, tags}` |
 | POST | `/api/posts/<id>/comments` | 댓글 작성 `{author, body}` |
 | POST | `/api/posts/<id>/summary` | AI 요약 (`summarize_thread` tool) |
@@ -94,13 +97,31 @@ Seed 33개 (`data/seed_posts.json`, `python app/seed.py`로 적재) — 운영�
 
 ```
 게시글 -> 문서(제목+태그+본문+댓글) -> chunk(300자, overlap 60, 앞에 "[#id] 제목" 부착)
-       -> 로컬 임베딩(TF-IDF 벡터, L2 정규화) -> 질문 벡터와 코사인 유사도 top-k(5)
+       -> Gemini 의미 임베딩 (실패하면 로컬 TF-IDF) -> 질문 벡터와 코사인 유사도 top-k(5)
        -> 같은 글의 chunk를 묶어 <post id> context 구성 -> Gemini 답변([#id] 출처 표기)
 ```
 
-- **로컬 임베딩**: API 무료 한도를 아끼고 임베딩 원리를 직접 보려고 TF-IDF를 직접 만들었습니다. 한국어는 조사 때문에 단어가 잘 안 맞아서 **한글 글자 2-gram + 영문/숫자 단어**를 토큰으로 쓰고, "방법/궁금/나요" 같은 질문 상투어는 불용어로 뺐습니다.
-- **근거 부족 처리**: 최고 유사도가 `MIN_SCORE = 0.16` 미만이면 LLM을 부르지 않고 "근거가 부족합니다"로 답합니다 (예: "쿠버네티스 배포 방법" → 0.147). 프롬프트에도 "context에 없으면 지어내지 말 것"을 넣었습니다.
-- 글/댓글이 추가되면 인덱스를 다시 계산합니다 (33개 기준 수 ms).
+- **의미 임베딩**: 글자가 달라도 뜻이 같으면 찾습니다. 예를 들어 "동적 계획법"으로 물어도 "DP" 글이 나옵니다.
+- **로컬 TF-IDF로 대체**: 키가 없거나 한도 초과, 연결 실패면 직접 만든 TF-IDF로 검색해 앱이 멈추지 않습니다. 한국어는 조사 때문에 단어가 잘 안 맞아서 **한글 글자 2-gram + 영문/숫자 단어**를 토큰으로 쓰고, "방법/궁금/나요" 같은 질문 상투어는 불용어로 뺐습니다.
+- **임베딩 캐시**: chunk 벡터를 `embeddings` 테이블에 저장해, 글이나 댓글이 추가돼도 새로 생긴 chunk만 API로 보냅니다.
+- **근거 부족 처리**: 유사도가 기준 미만이면 LLM을 부르지 않고 "근거가 부족합니다"로 답합니다 (예: "쿠버네티스 배포 방법"). 두 방식은 점수 단위가 달라서 기준을 따로 둡니다(`LIMITS`). 프롬프트에도 "context에 없으면 지어내지 말 것"을 넣었습니다.
+
+| 방식 | 근거 부족 기준 | 중복 있음 / 높음 | 비슷한 글 |
+|---|---|---|---|
+| 의미 임베딩 | 0.66 미만 | 0.72 / 0.78 이상 | 0.81 이상 |
+| TF-IDF | 0.16 미만 | 0.2 / 0.35 이상 | 0.1 이상 |
+
+**비슷한 글**: 저장된 벡터끼리 비교하므로 LLM을 쓰지 않고, 이미 임베딩한 글이면 API도 부르지 않습니다. 글끼리 비교하면 점수가 전체적으로 높게 나와 기준을 따로 뒀고, 넘는 글이 없으면 표시하지 않습니다.
+
+**바꾼 이유 (검색 방식 비교)**: 게시글과 다른 말로 쓴 질문 20개와 게시판에 답이 없는 질문 6개로 쟀습니다. 질문 수가 적어 경향으로만 봅니다.
+
+| 방식 | 1등이 정답 | 기준 점수 적용 후 찾은 정답 (k=5) | 답이 없는 질문의 잘못된 통과 |
+|---|---|---|---|
+| TF-IDF | 11 / 20 | 57% | 1 / 6 |
+| 의미 임베딩 | 20 / 20 | 95% | 0 / 6 |
+| 하이브리드 (RRF) | 17 / 20 | - | - |
+
+하이브리드는 TF-IDF의 오답이 순위를 끌어내려 이 데이터에서는 의미 임베딩만 쓰는 것보다 낮았습니다. 기준 0.66은 새로 만든 질문 30개(답 있음 15, 없음 15)에서도 모두 맞게 갈랐습니다.
 
 ## 8. MCP tool 목록 (`app/mcp_tools.py`, `app/mcp_server.py`)
 
@@ -110,7 +131,7 @@ Seed 33개 (`data/seed_posts.json`, `python app/seed.py`로 적재) — 운영�
 | `get_post` | `post_id` | 본문 + 댓글 조회 |
 | `summarize_thread` | `post_id` | LLM으로 질문 요지·댓글 흐름·결론·**분위기(논쟁 여부)** 요약 |
 | `suggest_tags` | `title`, `body?` | 유사 글의 태그 + 본문에 나온 기존 태그로 추천 (LLM 불필요) |
-| `detect_duplicate` | `title`, `body?` | 유사 글과 중복 수준 `high(≥0.35) / possible(≥0.2) / low` |
+| `detect_duplicate` | `title`, `body?` | 유사 글과 중복 수준 `high / possible / low` (기준 점수는 7번 표) |
 
 모든 호출은 `call_tool()` 한 곳을 지납니다.
 
@@ -196,17 +217,17 @@ Agent 실행 결과 (Gemini `gemini-3.5-flash-lite`, tool 호출 순서: `detect
 
 | # | 질문 | 경로 | 결과 요약 |
 |---|---|---|---|
-| 1 | 프로세스와 스레드 차이를 설명한 글을 찾아줘 | RAG | 메모리 공유·스택·TLB flush 차이를 문장마다 [#1]·[#29]·[#2] 출처와 함께 설명. 참고: #1 (0.381), #29 (0.238), #2 (0.19) |
-| 2 | 쿠버네티스 배포 방법 알려줘 | RAG | 최고 유사도 0.147 < 0.16 → LLM 호출 없이 **"근거 부족"** |
+| 1 | 프로세스와 스레드 차이를 설명한 글을 찾아줘 | RAG | 메모리 공유·스택·TLB flush 차이를 문장마다 [#1]·[#29]·[#2] 출처와 함께 설명. 참고: #1 (0.809), #29 (0.76), #2 (0.733) 등 |
+| 2 | 쿠버네티스 배포 방법 알려줘 | RAG | 최고 유사도가 기준 0.66 미만 → LLM 호출 없이 **"근거 부족"** |
 | 3 | 이번 주 많이 나온 주제를 알려줘 | Agent · 주간 리포트 | 이번 주 16건을 LLM/RAG/Agent, 협업, 웹, 알고리즘으로 묶어 정리 (`search_posts`) |
 | 4 | 논쟁이 심한 댓글이 있는지 봐줘 | Agent · 운영자 보조 | #23 탭 vs 스페이스에서 student20의 공격적 표현과 코치 중재를 찾아냄 (`search_posts`, `summarize_thread`, `get_post`) |
 | 5 | #16 게시글 댓글 흐름을 정리해줘 | Agent · 댓글 요약 | 질문 → 설명 → 반문 → 재사용성 답변 흐름, 분위기 "평온한 기술 Q&A" (`summarize_thread`, `get_post`) |
 
-`app/tests/test_tools.py`는 tool 입력 검증 8가지 오류, 로그 저장, 반복/횟수 가드, 요청 분류 6종을 assert로 확인합니다 (LLM 없이 실행되므로 무료 한도를 쓰지 않음).
+`app/tests/test_tools.py`는 tool 입력 검증 8가지 오류, 로그 저장, 반복/횟수 가드, 요청 분류 6종, 임베딩 캐시와 TF-IDF 대체를 assert로 확인합니다 (LLM 없이 실행되므로 무료 한도를 쓰지 않음).
 
 ## 12. 구현하며 배운 점
 
-- **RAG의 품질은 검색이 결정한다.** LLM보다 chunk와 토큰화가 더 중요했습니다. 한국어 단어 단위 TF-IDF는 "스레드와/스레드는"이 다른 단어가 되어 검색이 안 됐고, 2-gram으로 바꾸자 해결됐습니다. 반대로 "방법" 같은 흔한 말이 엉뚱한 글 점수를 올려서 불용어가 필요했습니다.
+- **RAG의 품질은 검색이 결정한다.** 처음에는 TF-IDF만 썼는데, 재 보니 정답 글이 기준 점수에서 먼저 버려지고 있었습니다. 의미 임베딩으로 바꾸자 크게 나아졌습니다. TF-IDF를 만들 때는 한국어 단어 단위 TF-IDF는 "스레드와/스레드는"이 다른 단어가 되어 검색이 안 됐고, 2-gram으로 바꾸자 해결됐습니다. 반대로 "방법" 같은 흔한 말이 엉뚱한 글 점수를 올려서 불용어가 필요했습니다.
 - **"근거 부족"은 프롬프트만으로는 부족하다.** 유사도 임계값으로 LLM 호출 전에 막아야 안정적입니다. 임계값은 실제 질문(관련/무관)으로 점수를 찍어 보고 정했습니다.
 - **MCP tool = 함수 + 스키마 + 검증 + 로그.** tool 본체를 한 곳(`call_tool`)에 두니 MCP 서버와 Agent가 같은 검증·로그를 공유했습니다. stdio MCP 서버에서 `print`가 stdout을 오염시켜 연결이 끊기는 것도 배웠습니다.
 - **Agent는 루프 + 가드레일이다.** LLM이 tool을 고르지만 최대 반복, 중복 호출 차단, 실패 전달, 로그는 코드가 책임져야 합니다.
@@ -216,9 +237,9 @@ Agent 실행 결과 (Gemini `gemini-3.5-flash-lite`, tool 호출 순서: `detect
 
 ## 13. 한계점과 개선 아이디어
 
-- TF-IDF는 **동의어/의미 유사도**를 못 잡습니다 ("문맥 교환" ↔ "컨텍스트 스위칭"). → 다국어 임베딩 모델(예: sentence-transformers) + 벡터 DB로 교체
-- 글이 바뀔 때마다 인덱스를 **전부 다시 계산**합니다. 수천 개 이상이면 증분 업데이트 필요
+- 검색할 때마다 임베딩 API를 부르고 질문과 게시글이 Google로 전송됩니다. 무료 등급은 **분당 한도**가 있어 짧은 시간에 많이 쓰면 TF-IDF로 바뀌고, 이때는 동의어("문맥 교환" ↔ "컨텍스트 스위칭")를 못 찾습니다
+- 질문을 **모든 chunk와 비교**합니다. 수천 개 이상이면 벡터 DB 필요
 - 요청 분류가 **키워드 규칙**이라 표현이 다르면 `qa`로 떨어집니다 (LLM이 tool을 고르므로 대부분 복구되지만). → LLM 분류로 개선
-- 중복 판단 임계값(0.35/0.2)은 seed 데이터로만 정했습니다
+- 기준 점수(`LIMITS`)는 seed 데이터와 직접 만든 질문으로만 정했습니다
 - 무료 등급 하루 한도 때문에 시연 중 많이 쓰면 fallback으로 바뀔 수 있습니다. → 유료 키 또는 응답 캐시
 - 로그인 없음, 작성자는 자유 문자열

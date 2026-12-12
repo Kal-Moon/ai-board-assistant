@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS tool_logs (
 CREATE TABLE IF NOT EXISTS agent_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, request TEXT, intent TEXT, steps TEXT, answer TEXT,
   tools_used TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS embeddings (key TEXT PRIMARY KEY, vector BLOB NOT NULL);
 """
 
 
@@ -108,6 +109,18 @@ def add_comment(post_id, author, body, created_at=None):
         cur = c.execute("INSERT INTO comments (post_id, author, body, created_at) VALUES (?, ?, ?, ?)",
                         (post_id, author, body, created_at or now()))
         return cur.lastrowid
+
+
+# ---------- 임베딩 캐시 ----------
+# shortcut: 글이 바뀌어 안 쓰게 된 벡터를 지우지 않음, 글 수정 기능이 생기면 정리 필요
+def get_embeddings():
+    with conn() as c:
+        return {r["key"]: r["vector"] for r in c.execute("SELECT key, vector FROM embeddings")}
+
+
+def save_embeddings(items):
+    with conn() as c:
+        c.executemany("INSERT OR REPLACE INTO embeddings VALUES (?, ?)", items)
 
 
 def log_tool(tool, inp, ok, output, ms):

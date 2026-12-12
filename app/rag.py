@@ -1,8 +1,14 @@
-"""RAG: 게시글 -> 문서 -> chunk -> 로컬 임베딩(TF-IDF, 글자 2-gram + 단어) -> top-k 검색 -> Gemini 답변."""
+"""RAG: 게시글 -> 문서 -> chunk -> 벡터 -> top-k 검색 -> Gemini 답변.
+
+벡터는 Gemini 의미 임베딩을 쓰고, 키가 없거나 호출이 실패하면 로컬 TF-IDF(글자 2-gram + 단어)로 대신한다.
+"""
+import hashlib
 import math
 import re
+import sys
 import threading
 from collections import Counter
+from functools import lru_cache
 
 import numpy as np
 
@@ -12,7 +18,10 @@ import llm
 CHUNK_SIZE = 300
 CHUNK_OVERLAP = 60
 TOP_K = 5
-MIN_SCORE = 0.16  # 이 점수 미만이면 "근거 부족"
+# 두 방식은 점수 단위가 달라서 기준도 따로 둔다. min: 미만이면 "근거 부족", possible/high: 중복 글 판정,
+# related: 비슷한 글 추천 (글끼리 비교하면 질문과 비교할 때보다 점수가 전체적으로 높다)
+LIMITS = {"embedding": {"min": 0.66, "possible": 0.72, "high": 0.78, "related": 0.81},
+          "tfidf": {"min": 0.16, "possible": 0.2, "high": 0.35, "related": 0.1}}
 
 
 # ---------- 문서화 / chunk ----------
@@ -39,7 +48,31 @@ def post_to_chunks(p):
     return [head + c for c in chunk_text(post_to_document(p))]
 
 
-# ---------- 로컬 임베딩 ----------
+# ---------- 의미 임베딩 (Gemini) ----------
+def _unit(vectors):
+    m = np.array(vectors, dtype=np.float32)
+    return m / np.linalg.norm(m, axis=1, keepdims=True)
+
+
+def embed_chunks(chunks):
+    """DB에 저장된 벡터를 재사용하고, 새로 생긴 chunk만 API로 임베딩한다."""
+    keys = [hashlib.sha256(f"{llm.EMBED_MODEL}\n{c}".encode()).hexdigest() for c in chunks]
+    cache = db.get_embeddings()
+    new = [(k, c) for k, c in zip(keys, chunks) if k not in cache]
+    if new:
+        vectors = _unit(llm.embed([c for _, c in new], "RETRIEVAL_DOCUMENT"))
+        fresh = {k: v.tobytes() for (k, _), v in zip(new, vectors)}
+        db.save_embeddings(fresh.items())
+        cache.update(fresh)
+    return np.array([np.frombuffer(cache[k], dtype=np.float32) for k in keys])
+
+
+@lru_cache(maxsize=256)  # 같은 글로 중복 확인과 태그 추천을 잇따라 부를 때 API를 한 번만 쓴다
+def embed_query(text):
+    return _unit(llm.embed([text], "RETRIEVAL_QUERY"))[0]
+
+
+# ---------- 로컬 TF-IDF ----------
 # 질문마다 나오는 말이라 검색 점수만 부풀리는 2-gram
 STOP = set("방법 궁금 나요 있나 어떻 떻게 하는 무엇 합니 니다 습니 해서 하고 에서 인가 가요 정확 확히 는데 되나 해도 이유 언제 하면 리고".split())
 
@@ -52,10 +85,11 @@ def tokens(text):
 
 
 class Index:
-    """shortcut: 전체 재계산 TF-IDF, 글이 수천 개를 넘으면 실제 임베딩 모델 + 벡터 DB로 교체."""
+    """shortcut: 모든 chunk와 비교, 글이 수천 개를 넘으면 벡터 DB로 교체."""
 
     def __init__(self, posts):
         self.chunks = [(p["id"], p["title"], c) for p in posts for c in post_to_chunks(p)]
+        self.vectors = None  # 의미 임베딩은 첫 검색 때 만든다
         docs = [Counter(tokens(c)) for _, _, c in self.chunks]
         df = Counter(t for d in docs for t in d)
         self.vocab = {t: i for i, t in enumerate(df)}
@@ -75,13 +109,26 @@ class Index:
     def embed(self, text):
         return self.embed_counts(Counter(tokens(text)))
 
+    def dense(self):
+        if self.vectors is None:
+            self.vectors = embed_chunks([c for _, _, c in self.chunks])
+        return self.vectors
+
+    def scores(self, query):
+        """모든 chunk의 점수와 쓴 방식(LIMITS의 키)."""
+        try:
+            return self.dense() @ embed_query(query), "embedding"
+        except llm.LLMError as e:
+            print(f"[rag] 임베딩을 쓸 수 없어 TF-IDF로 검색: {e}", file=sys.stderr)
+            return self.matrix @ self.embed(query), "tfidf"
+
     def search(self, query, k=TOP_K):
         if not self.chunks:
             return []
-        scores = self.matrix @ self.embed(query)
+        scores, mode = self.scores(query)
         order = np.argsort(-scores)[:k]
         return [{"post_id": self.chunks[i][0], "title": self.chunks[i][1],
-                 "chunk": self.chunks[i][2], "score": round(float(scores[i]), 3)} for i in order]
+                 "chunk": self.chunks[i][2], "score": round(float(scores[i]), 3), "mode": mode} for i in order]
 
 
 _index = None
@@ -114,6 +161,28 @@ def search_posts(query, k=TOP_K, exclude_ids=()):
     return sorted(best.values(), key=lambda h: -h["score"])[:k]
 
 
+def similar_posts(post_id, k=3):
+    """이미 만들어 둔 벡터끼리 비교해 비슷한 글을 찾는다 (글끼리 점수 = 가장 비슷한 chunk 쌍의 점수)."""
+    idx = index()
+    try:
+        vectors, mode = idx.dense(), "embedding"
+    except llm.LLMError as e:
+        print(f"[rag] 임베딩을 쓸 수 없어 TF-IDF로 비교: {e}", file=sys.stderr)
+        vectors, mode = idx.matrix, "tfidf"
+    mine = [i for i, c in enumerate(idx.chunks) if c[0] == post_id]
+    if not mine:
+        return []
+    best = {}
+    for (pid, title, _), s in zip(idx.chunks, (vectors[mine] @ vectors.T).max(axis=0)):
+        if pid != post_id and s > best.get(pid, {"score": 0})["score"]:
+            best[pid] = {"id": pid, "title": title, "score": round(float(s), 3), "mode": mode}
+    return sorted((h for h in best.values() if reaches(h, "related")), key=lambda h: -h["score"])[:k]
+
+
+def reaches(hit, level="min"):
+    return hit["score"] >= LIMITS[hit["mode"]][level]
+
+
 # ---------- 답변 ----------
 SYSTEM = """너는 개발 학습 게시판의 AI 도우미다.
 반드시 아래 <context>의 게시글 내용만 근거로 한국어로 답한다.
@@ -124,7 +193,7 @@ SYSTEM = """너는 개발 학습 게시판의 AI 도우미다.
 
 def ask(question, k=TOP_K):
     hits = search_posts(question, k)
-    relevant = [h for h in hits if h["score"] >= MIN_SCORE]
+    relevant = [h for h in hits if reaches(h)]
     sources = [{"id": h["post_id"], "title": h["title"], "score": h["score"]} for h in relevant]
     if not relevant:
         return {"answer": "게시판에 이 질문과 관련된 근거가 부족합니다. 새 글로 질문해 보세요.",

@@ -49,6 +49,11 @@ def get_post(post_id):
     return jsonify(p) if p else bad("게시글이 없습니다", 404)
 
 
+@app.get("/api/posts/<int:post_id>/similar")
+def similar_posts(post_id):
+    return jsonify(rag.similar_posts(post_id)) if db.get_post(post_id) else bad("게시글이 없습니다", 404)
+
+
 @app.post("/api/posts")
 def create_post():
     d = body_json()

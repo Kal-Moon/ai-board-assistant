@@ -1,6 +1,8 @@
 """Gemini 호출 래퍼. 키가 없거나 호출이 실패하면 LLMError를 던져 호출 측이 fallback 하도록 한다."""
 import os
+from contextlib import contextmanager
 
+import httpx2  # google-genai 3.x가 쓰는 HTTP 라이브러리
 from google import genai
 from google.genai import errors, types
 
@@ -12,6 +14,7 @@ if os.path.exists(_ENV):  # .env의 KEY=VALUE를 환경 변수로 (이미 설정
             os.environ.setdefault(k.strip(), v.strip())
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")  # 무료 등급 하루 한도가 모델별로 따로 잡힘
+EMBED_MODEL = os.environ.get("GEMINI_EMBED_MODEL", "gemini-embedding-001")
 
 
 class LLMError(Exception):
@@ -34,19 +37,11 @@ def client():
     return _client
 
 
-def generate(contents, system=None, tools=None, tool_mode="AUTO", max_tokens=4000):
-    """generate_content 한 번. tools는 FunctionDeclaration 리스트, tool_mode="NONE"이면 tool 호출 금지.
-    SDK 예외를 LLMError로 통일."""
-    config = types.GenerateContentConfig(
-        system_instruction=system,
-        max_output_tokens=max_tokens,
-        tools=[types.Tool(function_declarations=tools)] if tools else None,
-        tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode=tool_mode)) if tools else None,
-        # Agent가 tool 실행을 직접 통제하므로 SDK의 자동 함수 호출은 끈다
-        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-    )
+@contextmanager
+def _as_llm_error():
+    """SDK와 네트워크 예외를 LLMError로 통일."""
     try:
-        return client().models.generate_content(model=MODEL, contents=contents, config=config)
+        yield
     except errors.ClientError as e:
         reason = {400: "잘못된 요청", 401: "인증 실패", 403: "권한 없음(키 확인)", 404: "모델 없음",
                   429: "무료 한도 초과(잠시 후 다시)"}.get(e.code, "요청 오류")
@@ -55,8 +50,35 @@ def generate(contents, system=None, tools=None, tool_mode="AUTO", max_tokens=400
         raise LLMError(f"Gemini 서버 오류 {e.code}: {str(e)[:150]}") from e
     except errors.APIError as e:
         raise LLMError(f"Gemini 오류: {str(e)[:150]}") from e
-    except OSError as e:  # 네트워크 연결 실패
+    except (OSError, httpx2.HTTPError) as e:  # 네트워크 연결 실패, 시간 초과
         raise LLMError(f"연결 실패: {e}") from e
+
+
+def generate(contents, system=None, tools=None, tool_mode="AUTO", max_tokens=4000):
+    """generate_content 한 번. tools는 FunctionDeclaration 리스트, tool_mode="NONE"이면 tool 호출 금지."""
+    config = types.GenerateContentConfig(
+        system_instruction=system,
+        max_output_tokens=max_tokens,
+        tools=[types.Tool(function_declarations=tools)] if tools else None,
+        tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode=tool_mode)) if tools else None,
+        # Agent가 tool 실행을 직접 통제하므로 SDK의 자동 함수 호출은 끈다
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    )
+    with _as_llm_error():
+        return client().models.generate_content(model=MODEL, contents=contents, config=config)
+
+
+def embed(texts, task):
+    """텍스트 목록 -> 의미 임베딩 벡터 목록. task는 RETRIEVAL_DOCUMENT(글) 또는 RETRIEVAL_QUERY(질문).
+    실패하면 TF-IDF로 대신할 수 있으므로 generate와 달리 재시도하며 기다리지 않는다."""
+    config = types.EmbedContentConfig(task_type=task, http_options=types.HttpOptions(
+        timeout=10_000, retry_options=types.HttpRetryOptions(attempts=1)))
+    out = []
+    with _as_llm_error():
+        for i in range(0, len(texts), 100):  # 요청 하나에 최대 100개
+            resp = client().models.embed_content(model=EMBED_MODEL, contents=texts[i:i + 100], config=config)
+            out += [e.values for e in resp.embeddings]
+    return out
 
 
 def parts_of(resp):

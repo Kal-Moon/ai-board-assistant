@@ -62,6 +62,7 @@ async function postView(id) {
       <button id="summarize">AI 요약</button>
       <div id="summary"></div>
     </div>
+    <div id="similar"></div>
     <div class="card">
       <h2>댓글 ${p.comments.length}</h2>
       ${p.comments.map((c) => `<div class="comment"><strong>${esc(c.author)}</strong> <span class="meta">${day(c.created_at)}</span><div class="body">${esc(c.body)}</div></div>`).join("")}
@@ -71,6 +72,11 @@ async function postView(id) {
         <button>댓글 등록</button>
       </form>
     </div>`;
+  const box = document.getElementById("similar");  // 응답 전에 다른 글로 옮겨도 그 화면에 섞이지 않게 잡아 둔다
+  api(`/api/posts/${id}/similar`).then((posts) => {
+    if (posts.length) box.innerHTML = `<div class="card"><h2>비슷한 글</h2><ul class="sources">${posts.map((s) =>
+      `<li><a href="#/post/${s.id}">[#${s.id}] ${esc(s.title)}</a> <span class="meta">유사도 ${s.score}</span></li>`).join("")}</ul></div>`;
+  }).catch(console.error);  // 부가 기능이라 실패해도 글은 그대로 보여 준다
   document.getElementById("summarize").onclick = (e) => busy(e.target, async () => {
     const out = await api(`/api/posts/${id}/summary`, {});
     document.getElementById("summary").innerHTML = out.ok

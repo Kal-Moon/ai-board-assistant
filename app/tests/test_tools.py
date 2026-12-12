@@ -5,10 +5,11 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["BOARD_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
-os.environ["GEMINI_API_KEY"] = ""  # LLM 없이(fallback 경로) 검사: 무료 한도를 쓰지 않도록
+os.environ["GEMINI_API_KEY"] = ""  # LLM과 임베딩 없이(fallback 경로) 검사: 무료 한도를 쓰지 않도록
 
 import agent  # noqa: E402
 import db  # noqa: E402
+import llm  # noqa: E402
 import mcp_tools  # noqa: E402
 import rag  # noqa: E402
 import seed  # noqa: E402
@@ -70,5 +71,36 @@ assert agent.find_post_id("#16 게시글 요약") == 16 and agent.find_post_id("
 res = agent.run("", draft={"title": "문맥 교환 비용", "body": "프로세스와 스레드 차이를 공부했는데 문맥 교환 비용이 헷갈립니다."})
 assert res["tools_used"] and "사용한 tool" in res["answer"] and res["log_id"]
 assert db.recent_logs("agent_logs", 1)[0]["id"] == res["log_id"]
+
+# 비슷한 글: 자기 자신은 빼고, 없는 글이면 빈 목록 (여기서는 TF-IDF)
+near = rag.similar_posts(2)
+assert near[0]["id"] == 29 and 2 not in [h["id"] for h in near] and len(near) <= 3
+assert rag.similar_posts(9999) == []
+
+# 의미 임베딩 경로: 가짜 임베딩으로 캐시와 TF-IDF 대체를 확인 (API 호출 없음)
+assert rag.search_posts("스레드")[0]["mode"] == "tfidf"
+sent, real_embed = [], llm.embed
+
+
+def fake_embed(texts, task):
+    sent.append((task, len(texts)))
+    return [[1.0, 0.0] if "다익스트라" in t or t == "최단 경로" else [0.0, 1.0] for t in texts]
+
+
+llm.embed = fake_embed
+rag.rebuild()
+hits = rag.search_posts("최단 경로")  # 글자가 안 겹쳐도 벡터가 같으면 찾는다
+assert hits[0]["post_id"] == 10 and hits[0]["mode"] == "embedding"
+assert rag.reaches(hits[0], "high") and not rag.reaches(hits[-1])
+n_chunks = len(rag.index().chunks)
+assert sent == [("RETRIEVAL_DOCUMENT", n_chunks), ("RETRIEVAL_QUERY", 1)]
+db.create_post("새 글", "본문", "t", [])
+rag.rebuild()
+rag.search_posts("최단 경로")
+assert rag.similar_posts(1)[0]["mode"] == "embedding"  # 저장된 벡터만 쓰므로 아래 호출 수가 늘지 않는다
+assert sent[2:] == [("RETRIEVAL_DOCUMENT", 1)]  # 새 chunk만 임베딩하고, 같은 질문은 다시 부르지 않는다
+
+llm.embed = real_embed  # 키가 없으니 LLMError -> 새 질문은 TF-IDF로
+assert rag.search_posts("프로세스와 스레드 차이가 뭔가요")[0]["mode"] == "tfidf"
 
 print("all tests passed")

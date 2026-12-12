@@ -81,7 +81,7 @@ def search_posts(query=None, tag=None, date_from=None, date_to=None, limit=5):
     if query:
         hits = rag.search_posts(query, k=len(posts))
         result = [_brief(posts[h["post_id"]], h["score"]) for h in hits
-                  if h["score"] >= rag.MIN_SCORE and keep(posts[h["post_id"]])]
+                  if rag.reaches(h) and keep(posts[h["post_id"]])]
     else:
         result = [_brief(p) for p in posts.values() if keep(p)]
     return {"count": len(result), "posts": result[:limit],
@@ -118,7 +118,7 @@ def suggest_tags(title, body=""):
     text = f"{title}\n{body}"
     score = Counter()
     for h in rag.search_posts(text, k=5):
-        if h["score"] < rag.MIN_SCORE:
+        if not rag.reaches(h):
             continue
         for t in db.get_post(h["post_id"])["tags"]:
             score[t] += h["score"]
@@ -131,12 +131,10 @@ def suggest_tags(title, body=""):
 
 
 def detect_duplicate(title, body=""):
-    """새 글과 유사한 기존 글 탐지. score >= 0.35 높음, >= 0.2 있음."""
-    hits = rag.search_posts(f"{title}\n{body}", k=5)
-    similar = [{"id": h["post_id"], "title": h["title"], "score": h["score"]} for h in hits
-               if h["score"] >= 0.2]
-    top = similar[0]["score"] if similar else 0
-    level = "high" if top >= 0.35 else "possible" if similar else "low"
+    """새 글과 유사한 기존 글 탐지. 판정 기준 점수는 rag.LIMITS."""
+    hits = [h for h in rag.search_posts(f"{title}\n{body}", k=5) if rag.reaches(h, "possible")]
+    similar = [{"id": h["post_id"], "title": h["title"], "score": h["score"]} for h in hits]
+    level = "high" if hits and rag.reaches(hits[0], "high") else "possible" if hits else "low"
     return {"duplicate_level": level, "similar_posts": similar}
 
 
