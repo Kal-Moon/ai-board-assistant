@@ -63,7 +63,6 @@ def create_post():
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
         raise ValueError("tags: 문자열 배열이 필요합니다")
     pid = db.create_post(text(d, "title", limit=200), text(d, "body"), text(d, "author", limit=50), tags)
-    rag.rebuild()
     return jsonify(db.get_post(pid)), 201
 
 
@@ -73,7 +72,6 @@ def add_comment(post_id):
         return bad("게시글이 없습니다", 404)
     d = body_json()
     db.add_comment(post_id, text(d, "author", limit=50), text(d, "body", limit=2000))
-    rag.rebuild()
     return jsonify(db.get_post(post_id)), 201
 
 
@@ -91,8 +89,12 @@ def rag_ask():
 def agent_run():
     d = body_json()
     draft = d.get("draft")
-    if draft is not None and not (isinstance(draft, dict) and (draft.get("title") or draft.get("body"))):
-        raise ValueError("draft: {title, body} 객체가 필요합니다")
+    if draft is not None:
+        if not isinstance(draft, dict):
+            raise ValueError("draft: {title, body} 객체가 필요합니다")
+        draft = {"title": text(draft, "title", required=False, limit=200), "body": text(draft, "body", required=False)}
+        if not any(draft.values()):
+            raise ValueError("draft: 제목이나 본문이 필요합니다")
     req = text(d, "request", required=draft is None, limit=2000)
     post_id = d.get("post_id")
     if post_id is not None and not isinstance(post_id, int):
@@ -111,4 +113,4 @@ if __name__ == "__main__":
     if not os.path.exists(db.DB_PATH):
         seed.seed()
     db.init()
-    app.run(debug=True, port=int(os.environ.get("PORT", 5000)))
+    app.run(port=int(os.environ.get("PORT", 5000)))

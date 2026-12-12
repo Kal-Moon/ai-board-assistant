@@ -37,6 +37,7 @@ python app/app.py             # http://localhost:5000  (PORT 환경 변수로 �
 | `GEMINI_API_KEY` | 없음 | Gemini 호출용 (환경 변수 또는 리포 루트의 `.env`). **없거나 한도 초과면 규칙 기반 fallback**으로 동작 |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | 사용할 Gemini 모델 |
 | `GEMINI_EMBED_MODEL` | `gemini-embedding-001` | 검색용 임베딩 모델. 바꾸면 `app/rag.py`의 `LIMITS`도 다시 맞춰야 함 |
+| `FLASK_DEBUG` | 꺼짐 | `true`면 코드를 고칠 때 서버가 자동으로 다시 시작 |
 | `PORT` | `5000` | Flask 포트 |
 | `BOARD_DB` | `app/board.db` | SQLite 파일 경로 |
 
@@ -47,7 +48,7 @@ Windows에서 한글 출력이 깨지면 `$env:PYTHONUTF8 = "1"`을 먼저 설�
 ```bash
 python app/tests/test_tools.py      # tool 검증/오류/로그, Agent 가드, 분류 (임시 DB, API 키 불필요)
 python app/tests/mcp_client.py      # 실제 MCP 프로토콜(stdio)로 tool 목록 조회 + 호출
-python app/tests/run_questions.py   # 테스트 질문 5개 + 통합 시나리오 -> app/tests/results.md
+python app/tests/run_questions.py   # 테스트 질문 5개 + 통합 시나리오 -> app/tests/results.md (임시 DB 사용)
 python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 검색 성능 비교 (--embedding: 의미 임베딩)
 ```
 

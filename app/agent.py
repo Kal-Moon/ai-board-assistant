@@ -24,7 +24,7 @@ INTENTS = {
 
 RULES = [  # (intent, 키워드) — 위에서부터 먼저 맞는 것
     ("duplicate_check", ["올려도", "중복", "비슷한 글", "이미 있", "새 글로"]),
-    ("moderation", ["논쟁", "싸우", "공격적", "운영", "신고", "분위기"]),
+    ("moderation", ["논쟁", "싸우", "공격적", "운영자", "신고", "분위기"]),
     ("weekly_report", ["이번 주", "이번주", "주간", "많이 나온", "트렌드", "리포트"]),
     ("thread_summary", ["요약", "정리해", "흐름"]),
     ("writing_help", ["제목", "태그", "추천", "다듬"]),
@@ -41,7 +41,8 @@ def classify(request, draft=None):
 
 
 def find_post_id(request):
-    m = re.search(r"#\s*(\d+)|(\d+)\s*번", request)
+    # "3번 틀렸다", "C#8"은 글 번호가 아니다
+    m = re.search(r"(?<![A-Za-z])#(\d+)|(\d+)번\s*(?:게시)?글", request)
     return int(m.group(1) or m.group(2)) if m else None
 
 
@@ -160,7 +161,8 @@ def run_llm(request, intent, post_id, r: Runner):
 # ---------- LLM 없이: 유형별 고정 계획 ----------
 def run_fallback(request, intent, draft, post_id, r: Runner):
     if intent in ("duplicate_check", "writing_help"):
-        title, body = (draft or {}).get("title") or request, (draft or {}).get("body") or request
+        body = (draft or {}).get("body") or request
+        title = (draft or {}).get("title") or body[:50]  # 제목이 없으면 본문 앞부분
         dup = r.call("detect_duplicate", {"title": title, "body": body})
         sims = dup["result"]["similar_posts"] if dup["ok"] else []
         if sims:
@@ -169,7 +171,8 @@ def run_fallback(request, intent, draft, post_id, r: Runner):
         level = {"high": "높음", "possible": "있음", "low": "낮음"}[dup["result"]["duplicate_level"]] if dup["ok"] else "판단 실패"
         lines = [f"## 중복 가능성\n{level}",
                  "## 관련 게시글\n" + ("\n".join(f"- [#{s['id']}] {s['title']} (유사도 {s['score']})" for s in sims) or "- 없음"),
-                 "## 제안\n" + (f"[#{sims[0]['id']}] 글에 댓글로 추가 질문하는 것을 추천합니다." if level == "높음"
+                 "## 제안\n" + ("비슷한 글이 있는지 확인하지 못했습니다. 직접 검색해 본 뒤 올려 주세요." if not dup["ok"]
+                               else f"[#{sims[0]['id']}] 글에 댓글로 추가 질문하는 것을 추천합니다." if level == "높음"
                                else "새 글로 올리되 관련 글을 본문에 링크하세요." if sims else "새 글로 올려도 좋습니다."),
                  "## 개선된 제목\n" + re.split(r"[.?!\n]", title.strip())[0][:50],
                  "## 추천 태그\n" + (", ".join(tags["result"]["tags"]) if tags["ok"] else "추천 실패")]
@@ -207,7 +210,8 @@ def run(request, draft=None, post_id=None):
         request = (f"{request}\n\n[작성 중인 글 초안]\n제목: {draft.get('title', '')}\n본문: {draft.get('body', '')}"
                    if request else f"이 글을 게시판에 올려도 될까요?\n제목: {draft.get('title', '')}\n본문: {draft.get('body', '')}")
     intent = classify(request, draft)
-    post_id = post_id or find_post_id(request)
+    if not draft:  # 초안 본문에 나온 번호를 대상 글로 착각하지 않게
+        post_id = post_id or find_post_id(request)
     if post_id and "#" not in request:
         request += f"\n(대상 게시글: #{post_id})"
     r = Runner()

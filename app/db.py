@@ -111,6 +111,13 @@ def add_comment(post_id, author, body, created_at=None):
         return cur.lastrowid
 
 
+def content_version():
+    """글이나 댓글이 늘거나 줄면 달라지는 값. 다른 프로세스가 바꾼 것도 검색 인덱스가 알아채게 한다."""
+    with conn() as c:
+        return tuple(c.execute("""SELECT (SELECT COUNT(*) FROM posts), (SELECT MAX(id) FROM posts),
+                                         (SELECT COUNT(*) FROM comments), (SELECT MAX(id) FROM comments)""").fetchone())
+
+
 # ---------- 임베딩 캐시 ----------
 # shortcut: 글이 바뀌어 안 쓰게 된 벡터를 지우지 않음, 글 수정 기능이 생기면 정리 필요
 def get_embeddings():

@@ -1,10 +1,9 @@
-"""k(LLM에 넘길 게시글 수)와 기준 점수를 바꿔 가며 검색 성능을 비교한다. DB를 건드리지 않고 seed 데이터만 읽는다.
+"""k(LLM에 넘길 게시글 수)와 기준 점수를 바꿔 가며 검색 성능을 비교한다. 실제 DB가 아니라 임시 DB에 seed 데이터를 넣어 쓴다.
 
 TF-IDF 검색만 비교 (무료, API 호출 없음): python app/tests/try_topk.py
 의미 임베딩 검색 비교 (임베딩 API 사용):   python app/tests/try_topk.py --embedding
 답변까지 비교 (Gemini를 k마다 1번 호출): python app/tests/try_topk.py "문맥 교환이 왜 느린가요?"
 """
-import json
 import os
 import sys
 import tempfile
@@ -15,7 +14,6 @@ if OFFLINE:
 os.environ["BOARD_DB"] = os.path.join(tempfile.mkdtemp(), "topk.db")  # 임베딩 캐시용 임시 DB
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import db  # noqa: E402
 import rag  # noqa: E402
 import seed  # noqa: E402
 
@@ -55,11 +53,7 @@ NO_ANSWER = ["쿠버네티스 배포 방법 알려줘", "리액트 상태 관리
 
 
 def load_index():
-    with open(seed.SEED_FILE, encoding="utf-8") as f:
-        posts = [{**p, "id": i} for i, p in enumerate(json.load(f), 1)]
-    db.init()
-    rag._index = rag.Index(posts)
-    return len(posts), len(rag._index.chunks)
+    return seed.seed(), len(rag.index().chunks)
 
 
 def passed(q, k, min_score):

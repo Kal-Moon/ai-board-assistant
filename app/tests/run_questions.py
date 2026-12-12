@@ -1,11 +1,13 @@
-"""테스트 질문 5개 + 통합 시나리오를 실제 DB로 실행하고 app/tests/results.md에 저장. 실행: python app/tests/run_questions.py"""
+"""테스트 질문 5개 + 통합 시나리오를 임시 DB로 실행하고 app/tests/results.md에 저장. 실행: python app/tests/run_questions.py"""
 import os
 import sys
+import tempfile
 import time
 
 PAUSE = int(os.environ.get("PAUSE", 45))  # Gemini 무료 등급의 분당 요청 한도를 피하려고 질문 사이에 쉼
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+os.environ["BOARD_DB"] = os.path.join(tempfile.mkdtemp(), "questions.db")  # 실제 board.db를 지우지 않게
 
 import agent  # noqa: E402
 import rag  # noqa: E402

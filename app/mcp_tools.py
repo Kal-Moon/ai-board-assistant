@@ -3,10 +3,11 @@
 응답 형식:  성공 {"ok": true, "result": ...}
            실패 {"ok": false, "error": {"code": "...", "message": "..."}}
 """
+import re
 import sys
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import date
 
 import db
 import llm
@@ -20,7 +21,7 @@ class ToolError(Exception):
 
 
 # ---------- 입력 검증 ----------
-TYPES = {"string": str, "integer": int, "array": list}
+TYPES = {"string": str, "integer": int}
 
 
 def validate(schema, args):
@@ -43,8 +44,9 @@ def validate(schema, args):
         if "minimum" in spec and val < spec["minimum"] or "maximum" in spec and val > spec["maximum"]:
             raise ToolError("INVALID_INPUT", f"{key}는 {spec.get('minimum')}~{spec.get('maximum')} 범위여야 합니다")
         if spec.get("format") == "date":
-            try:
-                datetime.fromisoformat(val)
+            try:  # 문자열로 비교하므로 20261207 같은 다른 ISO 표기도 막는다
+                if date.fromisoformat(val).isoformat() != val:
+                    raise ValueError
             except ValueError:
                 raise ToolError("INVALID_INPUT", f"{key}는 YYYY-MM-DD 형식이어야 합니다")
         if spec["type"] == "string" and len(val) > spec.get("maxLength", 5000):
@@ -125,7 +127,7 @@ def suggest_tags(title, body=""):
     all_tags = {t for p in db.list_posts() for t in p["tags"]}
     lowered = text.lower()
     for t in all_tags:
-        if t.lower() in lowered:
+        if re.search(rf"(?<![a-z0-9]){re.escape(t.lower())}(?![a-z0-9])", lowered):  # "UDP"에 "DP"가 걸리지 않게
             score[t] += 0.5
     return {"tags": [t for t, _ in score.most_common(5)]}
 

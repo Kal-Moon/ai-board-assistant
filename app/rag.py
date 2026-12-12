@@ -18,6 +18,7 @@ import llm
 CHUNK_SIZE = 300
 CHUNK_OVERLAP = 60
 TOP_K = 5
+CHUNKS_PER_POST = 3  # 긴 글 하나가 LLM에 넘길 context를 다 차지하지 않게
 # 두 방식은 점수 단위가 달라서 기준도 따로 둔다. min: 미만이면 "근거 부족", possible/high: 중복 글 판정,
 # related: 비슷한 글 추천 (글끼리 비교하면 질문과 비교할 때보다 점수가 전체적으로 높다)
 LIMITS = {"embedding": {"min": 0.66, "possible": 0.72, "high": 0.78, "related": 0.81},
@@ -87,7 +88,8 @@ def tokens(text):
 class Index:
     """shortcut: 모든 chunk와 비교, 글이 수천 개를 넘으면 벡터 DB로 교체."""
 
-    def __init__(self, posts):
+    def __init__(self, posts, version=None):
+        self.version = version
         self.chunks = [(p["id"], p["title"], c) for p in posts for c in post_to_chunks(p)]
         self.vectors = None  # 의미 임베딩은 첫 검색 때 만든다
         docs = [Counter(tokens(c)) for _, _, c in self.chunks]
@@ -122,11 +124,12 @@ class Index:
             print(f"[rag] 임베딩을 쓸 수 없어 TF-IDF로 검색: {e}", file=sys.stderr)
             return self.matrix @ self.embed(query), "tfidf"
 
-    def search(self, query, k=TOP_K):
+    def search(self, query):
+        """모든 chunk를 점수 높은 순으로."""
         if not self.chunks:
             return []
         scores, mode = self.scores(query)
-        order = np.argsort(-scores)[:k]
+        order = np.argsort(-scores)
         return [{"post_id": self.chunks[i][0], "title": self.chunks[i][1],
                  "chunk": self.chunks[i][2], "score": round(float(scores[i]), 3), "mode": mode} for i in order]
 
@@ -138,25 +141,24 @@ _lock = threading.Lock()
 def rebuild():
     global _index
     with _lock:
-        _index = Index(db.all_posts_full())
+        version = db.content_version()  # 글보다 먼저 읽어야, 읽는 사이 추가된 글을 다음 검색에서 알아챈다
+        _index = Index(db.all_posts_full(), version)
 
 
 def index():
-    if _index is None:
+    if _index is None or _index.version != db.content_version():
         rebuild()
     return _index
 
 
-def search_posts(query, k=TOP_K, exclude_ids=()):
-    """chunk top-k를 게시글 단위로 묶는다 (게시글 점수 = 가장 높은 chunk 점수)."""
+def search_posts(query, k=TOP_K):
+    """chunk를 게시글 단위로 묶는다 (게시글 점수 = 가장 높은 chunk 점수)."""
     best = {}
-    for hit in index().search(query, k * 3):
-        if hit["post_id"] in exclude_ids:
-            continue
+    for hit in index().search(query):
         cur = best.get(hit["post_id"])
         if cur is None:
             best[hit["post_id"]] = {**hit, "chunks": [hit["chunk"]]}
-        else:
+        elif len(cur["chunks"]) < CHUNKS_PER_POST:
             cur["chunks"].append(hit["chunk"])
     return sorted(best.values(), key=lambda h: -h["score"])[:k]
 

@@ -70,6 +70,7 @@ async function postView(id) {
         <label for="cauthor">작성자</label><input id="cauthor" required maxlength="50">
         <label for="cbody">댓글</label><textarea id="cbody" required maxlength="2000" style="min-height:70px"></textarea>
         <button>댓글 등록</button>
+        <p id="cerr" class="error" role="alert"></p>
       </form>
     </div>`;
   const box = document.getElementById("similar");  // 응답 전에 다른 글로 옮겨도 그 화면에 섞이지 않게 잡아 둔다
@@ -77,16 +78,21 @@ async function postView(id) {
     if (posts.length) box.innerHTML = `<div class="card"><h2>비슷한 글</h2><ul class="sources">${posts.map((s) =>
       `<li><a href="#/post/${s.id}">[#${s.id}] ${esc(s.title)}</a> <span class="meta">유사도 ${s.score}</span></li>`).join("")}</ul></div>`;
   }).catch(console.error);  // 부가 기능이라 실패해도 글은 그대로 보여 준다
+  const summary = document.getElementById("summary");
   document.getElementById("summarize").onclick = (e) => busy(e.target, async () => {
     const out = await api(`/api/posts/${id}/summary`, {});
-    document.getElementById("summary").innerHTML = out.ok
+    summary.innerHTML = out.ok
       ? `<div class="card ai"><div class="answer">${md(out.result.summary)}</div><div class="meta">tool: summarize_thread · ${esc(out.result.mode)}</div></div>`
       : `<p class="error">${esc(out.error.message)}</p>`;
-  });
-  document.getElementById("cform").onsubmit = async (e) => {
+  }).catch((err) => (summary.innerHTML = `<p class="error">${esc(err.message)}</p>`));
+  const cerr = document.getElementById("cerr");
+  document.getElementById("cform").onsubmit = (e) => {
     e.preventDefault();
-    await api(`/api/posts/${id}/comments`, { author: cauthor.value, body: cbody.value });
-    postView(id);
+    cerr.textContent = "";
+    busy(e.target.querySelector("button"), async () => {
+      await api(`/api/posts/${id}/comments`, { author: cauthor.value, body: cbody.value });
+      await postView(id);
+    }).catch((err) => (cerr.textContent = err.message));
   };
 }
 

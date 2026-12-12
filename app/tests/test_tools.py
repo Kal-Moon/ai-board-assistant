@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+from types import SimpleNamespace as NS
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["BOARD_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
@@ -13,6 +14,8 @@ import llm  # noqa: E402
 import mcp_tools  # noqa: E402
 import rag  # noqa: E402
 import seed  # noqa: E402
+from app import app  # noqa: E402
+from google.genai import errors  # noqa: E402
 
 seed.seed()
 rag.rebuild()
@@ -31,6 +34,8 @@ assert week["count"] > 5 and "RAG" in week["tag_counts"]
 dup = call("detect_duplicate", {"title": "프로세스와 스레드 차이, 문맥 교환 비용이 헷갈립니다"})["result"]
 assert dup["duplicate_level"] == "high" and dup["similar_posts"][0]["id"] in (1, 2, 29)
 assert "운영체제" in call("suggest_tags", {"title": "스레드 문맥 교환 비용"})["result"]["tags"]
+udp = call("suggest_tags", {"title": "TCP와 UDP"})["result"]["tags"]
+assert "TCP" in udp and not {"DP", "C"} & set(udp)
 
 # 입력 검증 / 오류 응답
 for name, args, code in [
@@ -39,6 +44,8 @@ for name, args, code in [
     ("get_post", {"post_id": 0}, "INVALID_INPUT"),
     ("get_post", {"post_id": 9999}, "NOT_FOUND"),
     ("search_posts", {"date_from": "12월 1일"}, "INVALID_INPUT"),
+    ("search_posts", {"date_from": "20261207"}, "INVALID_INPUT"),
+    ("search_posts", {"date_from": "2026-12-07T00:00:00"}, "INVALID_INPUT"),
     ("search_posts", {"limit": 500}, "INVALID_INPUT"),
     ("search_posts", {"evil": 1}, "INVALID_INPUT"),
     ("no_such_tool", {}, "UNKNOWN_TOOL"),
@@ -48,7 +55,7 @@ for name, args, code in [
 
 # 호출 로그
 logs = db.recent_logs("tool_logs", 100)
-assert len(logs) == 13 and any(not log["ok"] for log in logs)
+assert len(logs) == 16 and any(not log["ok"] for log in logs)
 
 # Agent 가드: 같은 tool+입력 반복 차단, 같은 tool 횟수 제한
 r = agent.Runner()
@@ -65,12 +72,74 @@ assert agent.classify("이 게시글 댓글 흐름을 정리해줘") == "thread_
 assert agent.classify("논쟁이 심한 댓글이 있는지 봐줘") == "moderation"
 assert agent.classify("이번 주 많이 나온 주제를 알려줘") == "weekly_report"
 assert agent.classify("프로세스와 스레드 차이를 설명한 글을 찾아줘") == "qa"
+assert agent.classify("운영체제 문맥 교환 설명한 글 찾아줘") == "qa"
 assert agent.find_post_id("#16 게시글 요약") == 16 and agent.find_post_id("3번 글") == 3
+assert agent.find_post_id("문제를 3번 틀렸습니다") is None and agent.find_post_id("C#8 문법") is None
 
 # Agent 실행 (LLM 실패 시 fallback 경로) — 결과 형식과 로그 저장
 res = agent.run("", draft={"title": "문맥 교환 비용", "body": "프로세스와 스레드 차이를 공부했는데 문맥 교환 비용이 헷갈립니다."})
 assert res["tools_used"] and "사용한 tool" in res["answer"] and res["log_id"]
 assert db.recent_logs("agent_logs", 1)[0]["id"] == res["log_id"]
+
+# 초안 입력: 타입 검사, 제목 없는 긴 본문, 본문 속 번호
+web = app.test_client()
+assert web.post("/api/agent/run", json={"draft": {"title": 123}}).status_code == 400
+assert web.post("/api/agent/run", json={"draft": {"title": " ", "body": ""}}).status_code == 400
+res = web.post("/api/agent/run", json={"draft": {"title": "", "body": "#3 이분 탐색에서 자꾸 틀립니다. " * 30}}).get_json()
+assert not res["failures"] and "대상 게시글" not in db.recent_logs("agent_logs", 1)[0]["request"]
+
+# 다른 프로세스가 글을 쓴 것처럼 DB만 바꿔도 검색에 나온다. 긴 글 하나가 결과를 독차지하지 않는다
+long_id = db.create_post("긴 글", "프로세스 스레드 문맥 교환 " * 320, "t", [])
+hits = rag.search_posts("프로세스와 스레드 문맥 교환")
+assert long_id in [h["post_id"] for h in hits] and len(hits) == 5
+assert all(len(h["chunks"]) <= rag.CHUNKS_PER_POST for h in hits)
+
+
+# Gemini 응답 흉내: 빈 응답, 한도 초과 뒤 차단, 최대 반복
+class FakeModels:
+    def __init__(self, reply):
+        self.reply, self.calls = reply, 0
+
+    def generate_content(self, **_):
+        self.calls += 1
+        return self.reply()
+
+
+def fake_llm(reply):
+    models = FakeModels(reply)
+    llm._client, llm._blocked_until = NS(models=models), 0
+    return models
+
+
+def reply_with(**part):
+    part = NS(**{"text": None, "thought": None, "function_call": None, **part})
+    return NS(candidates=[NS(content=NS(parts=[part]), finish_reason="STOP")])
+
+
+def quota_error():
+    raise errors.ClientError(429, {"error": {"message": "quota"}})
+
+
+def fails():
+    try:
+        llm.ask("", "")
+    except llm.LLMError:
+        return True
+
+
+fake_llm(lambda: reply_with(text=""))
+assert fails()
+assert call("summarize_thread", {"post_id": 1})["result"]["mode"] == "fallback"
+limited = fake_llm(quota_error)
+assert fails() and fails() and limited.calls == 1  # 두 번째는 부르지 않고 바로 실패
+loop = fake_llm(lambda: reply_with(function_call=NS(name="get_post", args={"post_id": 1}, id="x")))
+r = agent.Runner()
+try:
+    agent.run_llm("질문", "qa", None, r)
+except llm.LLMError:
+    pass
+assert loop.calls == agent.MAX_STEPS + 1 and r.count == {"get_post": 1} and r.steps[-1]["type"] == "limit"
+llm._client, llm._blocked_until = None, 0
 
 # 비슷한 글: 자기 자신은 빼고, 없는 글이면 빈 목록 (여기서는 TF-IDF)
 near = rag.similar_posts(2)
