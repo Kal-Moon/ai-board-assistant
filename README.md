@@ -10,7 +10,7 @@
 - Frontend: Vanilla HTML / CSS / JavaScript (`fetch` API)
 - Backend: FastAPI, Uvicorn, Pydantic
 - Database: SQLite (`sqlite3`)
-- AI API: OpenAI API (`gpt-4o-mini`, `text-embedding-3-small`)
+- AI API: Google Gemini API Free Tier (`gemini-4-hydrogen`, `gemini-embedding-001`)
 - Vector Store: SQLite `post_chunks` 테이블 + 코사인 유사도 Top-k 검색
 - MCP / Agent: (Day 4~5 연동 예정)
 
@@ -31,7 +31,7 @@
 # 1. 의존성 설치
 pip install -r requirements.txt
 
-# 2. 환경 변수 설정 (.env 생성 후 OPENAI_API_KEY 입력)
+# 2. 환경 변수 설정 (.env 생성 후 GEMINI_API_KEY 입력)
 cp .env.example .env
 
 # 3. 초기 게시글 시드 데이터 적재 (재실행 시 중복 적재 방지, 초기화는 --reset)
@@ -42,13 +42,14 @@ python -m app.rag --ping "안녕하세요"
 python -m app.rag --reindex
 
 # 5. 서버 실행 (접속: http://127.0.0.1:8000)
-uvicorn app.main:app --reload
+python -m uvicorn app.main:app --reload
 ```
 
 `.env` 환경 변수 (`.env.example` 참고):
-- `OPENAI_API_KEY`: OpenAI API 키 (필수, RAG 임베딩 및 답변 생성에 사용)
-- `OPENAI_CHAT_MODEL`: 답변 생성 모델 (선택, 기본값: `gpt-4o-mini`)
-- `OPENAI_EMBEDDING_MODEL`: 임베딩 모델 (선택, 기본값: `text-embedding-3-small`)
+- `GEMINI_API_KEY`: Google AI Studio 무료 티어 API 키 (필수, RAG 임베딩 및 답변 생성에 사용)
+- `GEMINI_CHAT_MODEL`: 답변 생성 모델 (선택, 기본값: `gemini-4-hydrogen`, 필요 시 `gemini-3.5-flash-lite` 등 변경 가능)
+- `GEMINI_EMBEDDING_MODEL`: 임베딩 모델 (선택, 기본값: `gemini-embedding-001`)
+- `RAG_MIN_SCORE`: 최소 코사인 유사도 임계값 (선택, 기본값: `0.55`)
 - `DATABASE_PATH`: SQLite DB 파일 경로 (기본값: `data/board.db`)
 - `PORT`: 서버 포트 (기본값: `8000`)
 
@@ -88,9 +89,9 @@ SQLite(`data/board.db`)에 아래 5개 테이블로 구성하며, [`data/seed_po
 
 1. **문서 변환 (`build_post_document`)**: 게시글의 `제목`, `태그`, `본문`, `댓글(작성자·내용)`을 하나의 검색용 텍스트 문서로 결합합니다.
 2. **Chunking (`chunk_text`)**: 긴 문서를 `chunk_size=500`, `chunk_overlap=100` 기준으로 줄바꿈/공백 경계를 우선해 분할하며, 여러 chunk로 나뉠 경우 각 후속 chunk 상단에 `[게시글 #ID | 제목: ...]` 헤더를 붙여 문맥을 유지합니다.
-3. **Embedding 및 저장 (`embed_texts`, `post_chunks`)**: OpenAI `text-embedding-3-small` 모델로 각 chunk의 임베딩 벡터를 생성해 SQLite `post_chunks` 테이블에 메타데이터(`post_id`, `post_title`, `chunk_index`)와 함께 저장합니다.
+3. **Embedding 및 저장 (`embed_texts`, `post_chunks`)**: Gemini `gemini-embedding-001` 모델(768차원, 문서 인덱싱 시 `RETRIEVAL_DOCUMENT`, 질문 시 `RETRIEVAL_QUERY`)로 임베딩 벡터를 생성해 SQLite `post_chunks` 테이블에 메타데이터(`post_id`, `post_title`, `chunk_index`)와 함께 저장합니다.
 4. **인덱스 갱신**: 게시글 작성/수정 및 댓글 작성 시 해당 게시글의 chunk만 재임베딩해 동기화하고, 게시글 삭제 시 `ON DELETE CASCADE`로 자동 삭제됩니다. 최초 질의 시 미인덱싱 게시글은 자동으로 지연 인덱싱(`ensure_indexed`)되며, `python -m app.rag --reindex`로 전체 재구축할 수 있습니다.
-5. **Top-k 검색 및 근거 부족 처리 (`search_chunks`, `ask_rag`)**: 질문 임베딩과 저장된 chunk 임베딩의 코사인 유사도를 계산해 `min_score=0.35` 이상인 상위 `top_k=3`개 chunk를 추출합니다. 기준을 넘는 게시글이 없으면 LLM을 호출하지 않고 근거 부족 안내를 반환하며, 기준을 넘는 경우에만 `질문 + context`를 `gpt-4o-mini`에 전달해 출처(`post_id`, `title`)와 함께 답변합니다.
+5. **Top-k 검색 및 근거 부족 처리 (`search_chunks`, `ask_rag`)**: 질문 임베딩과 저장된 chunk 임베딩의 코사인 유사도를 계산해 `RAG_MIN_SCORE`(기본 `0.55`) 이상인 상위 `top_k=3`개 chunk를 추출합니다. 기준을 넘는 게시글이 없으면 LLM을 호출하지 않고 근거 부족 안내를 반환하며, 기준을 넘는 경우에만 `질문 + context`를 `gemini-4-hydrogen`에 전달해 출처(`post_id`, `title`)와 함께 답변합니다.
 
 ## 8. MCP tool 목록
 

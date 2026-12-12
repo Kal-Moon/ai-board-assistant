@@ -22,20 +22,25 @@ KEYWORDS = [
 ]
 
 
-def fake_embed_texts(texts: list[str]) -> list[list[float]]:
-    vectors: list[list[float]] = []
-    for text in texts:
-        lower = text.lower()
-        vectors.append([float(lower.count(word)) for word in KEYWORDS])
-    return vectors
-
-
 @pytest.fixture()
 def rag_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     db_file = tmp_path / "test_rag.db"
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     seed_database(db_path=db_file)
+
+    captured_task_types: list[str] = []
+
+    def fake_embed_texts(
+        texts: list[str], task_type: str = "RETRIEVAL_DOCUMENT"
+    ) -> list[list[float]]:
+        captured_task_types.append(task_type)
+        vectors: list[list[float]] = []
+        for text in texts:
+            lower = text.lower()
+            vectors.append([float(lower.count(word)) for word in KEYWORDS])
+        return vectors
+
     monkeypatch.setattr(rag, "embed_texts", fake_embed_texts)
 
     captured_prompts: list[dict[str, str | None]] = []
@@ -47,7 +52,7 @@ def rag_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(rag, "ask_llm", fake_ask_llm)
 
     with TestClient(app) as test_client:
-        yield test_client, db_file, captured_prompts
+        yield test_client, db_file, captured_prompts, captured_task_types
 
 
 def test_build_post_document_includes_title_tags_body_and_comments():
@@ -71,7 +76,6 @@ def test_chunk_text_splits_long_text_with_overlap():
     chunks = rag.chunk_text(long_text, chunk_size=200, chunk_overlap=40)
     assert len(chunks) > 2
     assert all(len(chunk) <= 200 for chunk in chunks)
-    # Adjacent chunks should share overlapping tokens
     tail_token = chunks[0].split()[-1]
     assert tail_token in chunks[1]
 
@@ -83,7 +87,7 @@ def test_cosine_similarity_basic():
 
 
 def test_rag_ask_returns_grounded_answer_and_sources(rag_client):
-    test_client, db_file, captured_prompts = rag_client
+    test_client, db_file, captured_prompts, captured_task_types = rag_client
 
     res = test_client.post(
         "/api/rag/ask",
@@ -98,9 +102,11 @@ def test_rag_ask_returns_grounded_answer_and_sources(rag_client):
     assert all("post_id" in src and "title" in src for src in data["sources"])
     assert any("스레드" in src["title"] for src in data["sources"])
 
-    # Verify seed posts were indexed into post_chunks
+    # Verify seed posts were indexed with RETRIEVAL_DOCUMENT and query with RETRIEVAL_QUERY
     chunks = list_all_chunks(db_path=db_file)
     assert len(chunks) >= 30
+    assert "RETRIEVAL_DOCUMENT" in captured_task_types
+    assert "RETRIEVAL_QUERY" in captured_task_types
 
     # Verify question + retrieved context were passed to LLM
     assert len(captured_prompts) == 1
@@ -109,7 +115,7 @@ def test_rag_ask_returns_grounded_answer_and_sources(rag_client):
 
 
 def test_rag_ask_returns_insufficient_evidence_for_unrelated_question(rag_client):
-    test_client, _, captured_prompts = rag_client
+    test_client, _, captured_prompts, _ = rag_client
 
     res = test_client.post(
         "/api/rag/ask",
@@ -125,9 +131,8 @@ def test_rag_ask_returns_insufficient_evidence_for_unrelated_question(rag_client
 
 
 def test_index_sync_on_create_update_comment_and_delete(rag_client):
-    test_client, db_file, _ = rag_client
+    test_client, db_file, _, _ = rag_client
 
-    # Create post -> indexed automatically
     create_res = test_client.post(
         "/api/posts",
         json={
@@ -144,7 +149,6 @@ def test_index_sync_on_create_update_comment_and_delete(rag_client):
     assert len(chunks) == 1
     assert chunks[0]["post_title"] == "마라탕 맛집 정리"
 
-    # Add comment -> index refreshed with comment content
     comment_res = test_client.post(
         f"/api/posts/{post_id}/comments",
         json={"author": "테스터", "body": "마라탕 2단계 추천합니다."},
@@ -153,7 +157,6 @@ def test_index_sync_on_create_update_comment_and_delete(rag_client):
     chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
     assert "마라탕 2단계 추천합니다." in chunks[0]["content"]
 
-    # Update post -> index refreshed with new title/body
     update_res = test_client.put(
         f"/api/posts/{post_id}",
         json={"title": "수정된 마라탕 가이드", "body": "변경된 본문", "tags": ["음식"]},
@@ -163,7 +166,6 @@ def test_index_sync_on_create_update_comment_and_delete(rag_client):
     assert chunks[0]["post_title"] == "수정된 마라탕 가이드"
     assert "변경된 본문" in chunks[0]["content"]
 
-    # Delete post -> chunks deleted via ON DELETE CASCADE
     delete_res = test_client.delete(f"/api/posts/{post_id}")
     assert delete_res.status_code == 204
     chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
@@ -173,10 +175,10 @@ def test_index_sync_on_create_update_comment_and_delete(rag_client):
 def test_rag_ask_returns_503_when_api_key_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     db_file = tmp_path / "no_key.db"
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     seed_database(db_path=db_file)
 
     with TestClient(app) as test_client:
         res = test_client.post("/api/rag/ask", json={"question": "프로세스와 스레드 차이"})
         assert res.status_code == 503
-        assert "OPENAI_API_KEY" in res.json()["detail"]
+        assert "GEMINI_API_KEY" in res.json()["detail"]

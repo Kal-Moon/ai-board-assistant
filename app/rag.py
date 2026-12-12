@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from openai import OpenAI
+from google import genai
+from google.genai import types
 
 from app.database import (
     delete_post_chunks,
@@ -19,12 +20,14 @@ from app.database import (
 
 load_dotenv()
 
-DEFAULT_CHAT_MODEL = "gpt-4o-mini"
-DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
+DEFAULT_CHAT_MODEL = "gemini-4-hydrogen"
+DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
+DEFAULT_EMBEDDING_DIM = 768
+EMBED_BATCH_SIZE = 100
 DEFAULT_CHUNK_SIZE = 500
 DEFAULT_CHUNK_OVERLAP = 100
 DEFAULT_TOP_K = 3
-DEFAULT_MIN_SCORE = 0.35
+DEFAULT_MIN_SCORE = 0.55
 
 INSUFFICIENT_EVIDENCE_MESSAGE = (
     "게시판에서 질문과 충분히 관련된 게시글을 찾지 못해 근거가 부족합니다. "
@@ -48,66 +51,88 @@ class RagRuntimeError(RuntimeError):
     """Raised when an upstream LLM or embedding API call fails."""
 
 
-def has_openai_api_key() -> bool:
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+def has_gemini_api_key() -> bool:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
     return bool(api_key) and api_key != "your_api_key_here"
 
 
 def get_chat_model() -> str:
-    return os.getenv("OPENAI_CHAT_MODEL", DEFAULT_CHAT_MODEL).strip() or DEFAULT_CHAT_MODEL
+    return os.getenv("GEMINI_CHAT_MODEL", DEFAULT_CHAT_MODEL).strip() or DEFAULT_CHAT_MODEL
 
 
 def get_embedding_model() -> str:
     return (
-        os.getenv("OPENAI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL).strip()
+        os.getenv("GEMINI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL).strip()
         or DEFAULT_EMBEDDING_MODEL
     )
 
 
-def get_openai_client() -> OpenAI:
-    if not has_openai_api_key():
+def get_min_score() -> float:
+    raw = os.getenv("RAG_MIN_SCORE", "").strip()
+    if not raw:
+        return DEFAULT_MIN_SCORE
+    try:
+        return float(raw)
+    except ValueError:
+        return DEFAULT_MIN_SCORE
+
+
+def get_gemini_client() -> genai.Client:
+    if not has_gemini_api_key():
         raise RagConfigError(
-            "OPENAI_API_KEY가 설정되지 않았습니다. .env 파일에 유효한 API 키를 입력해 주세요."
+            "GEMINI_API_KEY가 설정되지 않았습니다. .env 파일에 Google AI Studio에서 발급받은 무료 API 키를 입력해 주세요."
         )
-    return OpenAI(api_key=os.getenv("OPENAI_API_KEY", "").strip())
+    return genai.Client(api_key=os.getenv("GEMINI_API_KEY", "").strip())
 
 
 def ask_llm(prompt: str, system_prompt: str | None = None) -> str:
-    """Send a simple chat completion request to the configured LLM."""
-    client = get_openai_client()
-    messages: list[dict[str, str]] = []
+    """Send a simple generation request to the configured Gemini model."""
+    client = get_gemini_client()
+    config = types.GenerateContentConfig(temperature=0.2)
     if system_prompt:
-        messages.append({"role": "system", "content": system_prompt})
-    messages.append({"role": "user", "content": prompt})
+        config.system_instruction = system_prompt
 
     try:
-        response = client.chat.completions.create(
+        response = client.models.generate_content(
             model=get_chat_model(),
-            messages=messages,
-            temperature=0.2,
+            contents=prompt,
+            config=config,
         )
     except Exception as exc:
-        raise RagRuntimeError(f"LLM 호출 중 오류가 발생했습니다: {exc}") from exc
+        raise RagRuntimeError(f"Gemini LLM 호출 중 오류가 발생했습니다: {exc}") from exc
 
-    content = response.choices[0].message.content if response.choices else ""
-    return (content or "").strip()
+    return (response.text or "").strip()
 
 
-def embed_texts(texts: list[str]) -> list[list[float]]:
-    """Generate embedding vectors for a list of text chunks."""
+def embed_texts(
+    texts: list[str],
+    task_type: str = "RETRIEVAL_DOCUMENT",
+) -> list[list[float]]:
+    """Generate embedding vectors for a list of text chunks using Gemini Embeddings."""
     if not texts:
         return []
-    client = get_openai_client()
-    try:
-        response = client.embeddings.create(
-            model=get_embedding_model(),
-            input=texts,
-        )
-    except Exception as exc:
-        raise RagRuntimeError(f"임베딩 생성 중 오류가 발생했습니다: {exc}") from exc
+    client = get_gemini_client()
+    model = get_embedding_model()
+    config = types.EmbedContentConfig(
+        task_type=task_type,
+        output_dimensionality=DEFAULT_EMBEDDING_DIM,
+    )
 
-    ordered = sorted(response.data, key=lambda item: item.index)
-    return [list(item.embedding) for item in ordered]
+    vectors: list[list[float]] = []
+    try:
+        for i in range(0, len(texts), EMBED_BATCH_SIZE):
+            batch = texts[i : i + EMBED_BATCH_SIZE]
+            response = client.models.embed_content(
+                model=model,
+                contents=batch,
+                config=config,
+            )
+            embeddings = response.embeddings or []
+            vectors.extend(list(item.values or []) for item in embeddings)
+    except Exception as exc:
+        raise RagRuntimeError(f"Gemini 임베딩 생성 중 오류가 발생했습니다: {exc}") from exc
+
+    return vectors
 
 
 def build_post_document(post: dict[str, Any]) -> str:
@@ -216,7 +241,7 @@ def index_posts(
     if not all_texts:
         return {"indexed_posts": 0, "indexed_chunks": 0}
 
-    all_embeddings = embed_texts(all_texts)
+    all_embeddings = embed_texts(all_texts, task_type="RETRIEVAL_DOCUMENT")
 
     cursor = 0
     total_chunks = 0
@@ -263,7 +288,7 @@ def try_sync_post_index(post_id: int, db_path: Path | None = None) -> bool:
     If the API key is not configured or the call fails, remove stale chunks so the
     post will be indexed on the next RAG query without breaking board CRUD.
     """
-    if not has_openai_api_key():
+    if not has_gemini_api_key():
         delete_post_chunks(post_id, db_path=db_path)
         return False
     try:
@@ -289,20 +314,21 @@ def cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
 def search_chunks(
     query: str,
     top_k: int = DEFAULT_TOP_K,
-    min_score: float = DEFAULT_MIN_SCORE,
+    min_score: float | None = None,
     db_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Embed the query and return top-k chunks above min_score."""
+    threshold = get_min_score() if min_score is None else min_score
     ensure_indexed(db_path=db_path)
     stored_chunks = list_all_chunks(db_path=db_path)
     if not stored_chunks:
         return []
 
-    query_embedding = embed_texts([query])[0]
+    query_embedding = embed_texts([query], task_type="RETRIEVAL_QUERY")[0]
     scored: list[dict[str, Any]] = []
     for chunk in stored_chunks:
         score = cosine_similarity(query_embedding, chunk["embedding"])
-        if score >= min_score:
+        if score >= threshold:
             scored.append(
                 {
                     "post_id": chunk["post_id"],
@@ -320,7 +346,7 @@ def search_chunks(
 def ask_rag(
     question: str,
     top_k: int = DEFAULT_TOP_K,
-    min_score: float = DEFAULT_MIN_SCORE,
+    min_score: float | None = None,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     """Answer a question using Top-k retrieved board chunks with source citations."""
@@ -368,8 +394,8 @@ def ask_rag(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Minimal RAG CLI for AI Board Assistant.")
-    parser.add_argument("--ping", metavar="PROMPT", help="단순 LLM API 호출 테스트")
+    parser = argparse.ArgumentParser(description="Minimal Gemini RAG CLI for AI Board Assistant.")
+    parser.add_argument("--ping", metavar="PROMPT", help="단순 Gemini LLM API 호출 테스트")
     parser.add_argument("--reindex", action="store_true", help="전체 게시글 RAG 인덱스 재구축")
     parser.add_argument("--ask", metavar="QUESTION", help="RAG 기반 질의응답 테스트")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="Top-k 검색 개수")
