@@ -9,7 +9,7 @@
 ai-board-assistant/
 ├── app/            # Flask 앱, RAG · MCP · Agent, 화면(static/), 테스트(tests/)
 ├── data/           # 게시글 seed 데이터 33개 (seed_posts.json)
-└── docs/           # 구현 명세(SPEC.md), 학습 페이지(study-trainer.html, rag-explained.html)
+└── docs/           # 구현 명세(SPEC.md), 첫 버전(TF-IDF 검색) 기준 학습 페이지(study-trainer.html, rag-explained.html)
 ```
 
 ## 2. 사용 기술
@@ -18,7 +18,7 @@ ai-board-assistant/
 |---|---|
 | Frontend | HTML + CSS + vanilla JS (`fetch`, 해시 라우팅) |
 | Backend | Flask 3 |
-| DB | SQLite (`posts`, `comments`, `tags`, `post_tags`, `tool_logs`, `agent_logs`) |
+| DB | SQLite (`posts`, `comments`, `tags`, `post_tags`, `tool_logs`, `agent_logs`, `embeddings`) |
 | LLM | Google Gemini (`google-genai` SDK, 기본 모델 `gemini-3.5-flash-lite`, 무료 등급) |
 | Embedding / Vector | **Gemini 의미 임베딩** (`gemini-embedding-001`) + numpy 코사인 유사도. 쓸 수 없으면 **로컬 TF-IDF** (한글 2-gram + 단어) |
 | MCP | `mcp` Python SDK 2.x `MCPServer` (stdio) |
@@ -120,7 +120,9 @@ Seed 33개 (`data/seed_posts.json`, `python app/seed.py`로 적재) — 운영�
 |---|---|---|---|
 | TF-IDF | 11 / 20 | 57% | 1 / 6 |
 | 의미 임베딩 | 20 / 20 | 95% | 0 / 6 |
-| 하이브리드 (RRF) | 17 / 20 | - | - |
+| 하이브리드 (RRF) | 16~18 / 20 | - | - |
+
+질문 목록과 계산은 `app/tests/try_topk.py`에 있고, `--embedding`을 붙이면 의미 임베딩과 세 방식 비교를 다시 실행합니다. 하이브리드는 등수만으로 합쳐 공동 1등이 생기고, 임베딩 값도 호출마다 조금씩 달라 범위로 적었습니다.
 
 하이브리드는 TF-IDF의 오답이 순위를 끌어내려 이 데이터에서는 의미 임베딩만 쓰는 것보다 낮았습니다. 기준 0.66은 새로 만든 질문 30개(답 있음 15, 없음 15)에서도 모두 맞게 갈랐습니다.
 
@@ -241,6 +243,6 @@ Agent 실행 결과 (Gemini `gemini-3.5-flash-lite`, tool 호출 순서: `detect
 - 검색할 때마다 임베딩 API를 부르고 질문과 게시글이 Google로 전송됩니다. 무료 등급은 **분당 한도**가 있어 짧은 시간에 많이 쓰면 TF-IDF로 바뀌고, 이때는 동의어("문맥 교환" ↔ "컨텍스트 스위칭")를 못 찾습니다
 - 질문을 **모든 chunk와 비교**합니다. 수천 개 이상이면 벡터 DB 필요
 - 요청 분류가 **키워드 규칙**이라 표현이 다르면 `qa`로 떨어집니다 (LLM이 tool을 고르므로 대부분 복구되지만). → LLM 분류로 개선
-- 기준 점수(`LIMITS`)는 seed 데이터와 직접 만든 질문으로만 정했습니다
+- 기준 점수(`LIMITS`)는 seed 데이터와 따로 만든 질문(실제 사용자 질문이 아님)으로만 정했습니다
 - 무료 등급 하루 한도 때문에 시연 중 많이 쓰면 fallback으로 바뀔 수 있습니다. → 유료 키 또는 응답 캐시
 - 로그인 없음, 작성자는 자유 문자열

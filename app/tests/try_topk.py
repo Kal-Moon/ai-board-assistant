@@ -1,7 +1,7 @@
 """k(LLM에 넘길 게시글 수)와 기준 점수를 바꿔 가며 검색 성능을 비교한다. 실제 DB가 아니라 임시 DB에 seed 데이터를 넣어 쓴다.
 
 TF-IDF 검색만 비교 (무료, API 호출 없음): python app/tests/try_topk.py
-의미 임베딩 검색 비교 (임베딩 API 사용):   python app/tests/try_topk.py --embedding
+의미 임베딩 검색 비교 + 세 방식(TF-IDF, 의미 임베딩, 하이브리드) 비교 (임베딩 API 사용): python app/tests/try_topk.py --embedding
 답변까지 비교 (Gemini를 k마다 1번 호출): python app/tests/try_topk.py "문맥 교환이 왜 느린가요?"
 """
 import os
@@ -74,6 +74,40 @@ def measure(k, min_score):
     return recall / n, precision / n, count / n
 
 
+def ranking(scores):
+    """chunk 점수 -> 글 번호를 점수 높은 순으로 (글 점수 = 가장 높은 chunk 점수). 0점은 못 찾은 것."""
+    best = {}
+    for (pid, _, _), s in zip(rag.index().chunks, scores):
+        best[pid] = max(best.get(pid, 0), float(s))
+    return sorted((p for p in best if best[p] > 0), key=lambda p: -best[p])
+
+
+def fuse(*rankings):
+    """하이브리드: 점수 단위가 달라서 등수만으로 합친다 (RRF). 등수만 쓰므로 1등이 동점일 수 있다."""
+    total = {}
+    for r in rankings:
+        for i, pid in enumerate(r, 1):
+            total[pid] = total.get(pid, 0) + 1 / (60 + i)
+    order = sorted(total, key=lambda p: -total[p])
+    return order, {p for p in order if total[p] == total[order[0]]}
+
+
+def compare_methods():
+    idx = rag.index()
+    first, tied, found = {}, {}, {}
+    for q, answer in CASES:
+        word, meaning = ranking(idx.matrix @ idx.embed(q)), ranking(idx.dense() @ rag.embed_query(q))
+        mixed, top = fuse(word, meaning)
+        for name, r, best in (("TF-IDF", word, {word[0]}), ("의미 임베딩", meaning, {meaning[0]}), ("하이브리드", mixed, top)):
+            first[name] = first.get(name, 0) + (best <= answer)
+            tied[name] = tied.get(name, 0) + (bool(best & answer) and not best <= answer)
+            found[name] = found.get(name, 0) + len(set(r[:5]) & answer) / len(answer) / len(CASES)
+    print("\n[세 방식 비교, 기준 점수 없이]  1등이 정답 | 상위 5개로 찾은 정답")
+    for name in first:
+        tie = f" (오답과 공동 1등 {tied[name]}개 더)" if tied[name] else ""
+        print(f"  {name}: {first[name]} / {len(CASES)}{tie} | {found[name]:.0%}")
+
+
 def main():
     n_posts, n_chunks = load_index()
     if not OFFLINE and not EMBEDDING:
@@ -92,6 +126,8 @@ def main():
             print(f"{k:3} | {recall:15.0%} | {precision:20.0%} | {count:8.1f}")
             assert recall >= prev, "k를 늘렸는데 찾은 정답이 줄면 계산이 잘못된 것"
             prev = recall
+    if EMBEDDING:
+        compare_methods()
 
 
 if __name__ == "__main__":
