@@ -126,8 +126,28 @@ def test_rag_ask_returns_insufficient_evidence_for_unrelated_question(rag_client
 
     assert data["grounded"] is False
     assert data["sources"] == []
-    assert "근거가 부족" in data["answer"]
+    assert "게시판에 없는 내용" in data["answer"]
     assert captured_prompts == []
+
+
+def test_rag_ask_hides_sources_when_llm_refuses(rag_client, monkeypatch: pytest.MonkeyPatch):
+    test_client, _, _, _ = rag_client
+    monkeypatch.setattr(
+        rag,
+        "ask_llm",
+        lambda prompt, system_prompt=None: "해당 질문은 게시판에 없는 내용이라 답변하기 어렵습니다.",
+    )
+
+    res = test_client.post(
+        "/api/rag/ask",
+        json={"question": "프로세스와 스레드 컨텍스트와 무관한 사적인 질문"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+
+    assert data["grounded"] is False
+    assert data["sources"] == []
+    assert "게시판에 없는 내용" in data["answer"]
 
 
 def test_index_sync_on_create_update_comment_and_delete(rag_client):

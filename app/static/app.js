@@ -331,11 +331,13 @@ document.getElementById("ai-form").addEventListener("submit", async (event) => {
 
   const answerEl = document.getElementById("ai-answer");
   const sourcesEl = document.getElementById("ai-sources");
+  const sourcesBlock = sourcesEl.closest(".ai-result-block");
 
   submitBtn.disabled = true;
   answerEl.classList.remove("muted", "error");
   answerEl.textContent = "게시판에서 근거를 검색하고 답변을 생성하는 중...";
-  sourcesEl.innerHTML = '<li class="muted">검색 중...</li>';
+  sourcesEl.innerHTML = "";
+  sourcesBlock?.classList.add("hidden");
 
   try {
     const res = await fetch("/api/rag/ask", {
@@ -353,13 +355,11 @@ document.getElementById("ai-form").addEventListener("submit", async (event) => {
     answerEl.textContent = data.answer;
     sourcesEl.innerHTML = "";
 
-    const sources = data.sources || [];
+    const sources = data.grounded ? data.sources || [] : [];
     if (sources.length === 0) {
-      const li = document.createElement("li");
-      li.className = "muted";
-      li.textContent = "참고할 관련 게시글이 없습니다.";
-      sourcesEl.appendChild(li);
+      sourcesBlock?.classList.add("hidden");
     } else {
+      sourcesBlock?.classList.remove("hidden");
       sources.forEach((src) => {
         const li = document.createElement("li");
         const btn = document.createElement("button");
@@ -375,7 +375,8 @@ document.getElementById("ai-form").addEventListener("submit", async (event) => {
   } catch (err) {
     answerEl.classList.add("error");
     answerEl.textContent = err.message;
-    sourcesEl.innerHTML = '<li class="muted">참고 게시글을 불러오지 못했습니다.</li>';
+    sourcesEl.innerHTML = "";
+    sourcesBlock?.classList.add("hidden");
   } finally {
     submitBtn.disabled = false;
   }

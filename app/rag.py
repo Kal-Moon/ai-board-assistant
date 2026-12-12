@@ -27,12 +27,14 @@ EMBED_BATCH_SIZE = 100
 DEFAULT_CHUNK_SIZE = 500
 DEFAULT_CHUNK_OVERLAP = 100
 DEFAULT_TOP_K = 3
-DEFAULT_MIN_SCORE = 0.55
+DEFAULT_MIN_SCORE = 0.65
 
 INSUFFICIENT_EVIDENCE_MESSAGE = (
-    "게시판에서 질문과 충분히 관련된 게시글을 찾지 못해 근거가 부족합니다. "
-    "다른 키워드로 질문하거나 새 게시글로 질문해 보세요."
+    "해당 질문은 게시판에 없는 내용이라 답변하기 어렵습니다. "
+    "게시판과 관련된 질문을 입력해 주세요."
 )
+
+INSUFFICIENT_EVIDENCE_MARKERS = ("게시판에 없는 내용", "근거가 부족")
 
 RAG_SYSTEM_PROMPT = """당신은 학습 게시판의 AI 도우미입니다.
 반드시 제공된 [참고 게시글]의 내용만을 근거로 한국어로 간결하고 정확하게 답변하세요.
@@ -40,7 +42,7 @@ RAG_SYSTEM_PROMPT = """당신은 학습 게시판의 AI 도우미입니다.
 규칙:
 1. 참고 게시글에 없는 정보는 추측하거나 지어내지 마세요.
 2. 답변에 근거가 된 게시글의 ID와 제목을 `[게시글 #ID: 제목]` 형식으로 명시하세요.
-3. 제공된 참고 게시글만으로 질문에 답할 근거가 부족하면 "게시판에 해당 질문에 대한 근거가 부족합니다."라고 명확히 답하세요."""
+3. 제공된 참고 게시글만으로 질문에 답할 근거가 부족하거나 게시판과 무관한 질문이면 다른 설명 없이 정확히 "해당 질문은 게시판에 없는 내용이라 답변하기 어렵습니다."라고만 답하세요."""
 
 
 class RagConfigError(RuntimeError):
@@ -343,6 +345,10 @@ def search_chunks(
     return scored[:top_k]
 
 
+def _is_insufficient_evidence(answer: str) -> bool:
+    return any(marker in answer for marker in INSUFFICIENT_EVIDENCE_MARKERS)
+
+
 def ask_rag(
     question: str,
     top_k: int = DEFAULT_TOP_K,
@@ -374,6 +380,12 @@ def ask_rag(
     )
 
     answer = ask_llm(prompt=user_prompt, system_prompt=RAG_SYSTEM_PROMPT)
+    if _is_insufficient_evidence(answer):
+        return {
+            "answer": INSUFFICIENT_EVIDENCE_MESSAGE,
+            "sources": [],
+            "grounded": False,
+        }
 
     seen_posts: dict[int, dict[str, Any]] = {}
     for hit in hits:

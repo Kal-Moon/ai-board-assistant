@@ -49,7 +49,7 @@ python -m uvicorn app.main:app --reload
 - `GEMINI_API_KEY`: Google AI Studio 무료 티어 API 키 (필수, RAG 임베딩 및 답변 생성에 사용)
 - `GEMINI_CHAT_MODEL`: 답변 생성 모델 (선택, 기본값: `gemini-4-hydrogen`, 필요 시 `gemini-3.5-flash-lite` 등 변경 가능)
 - `GEMINI_EMBEDDING_MODEL`: 임베딩 모델 (선택, 기본값: `gemini-embedding-001`)
-- `RAG_MIN_SCORE`: 최소 코사인 유사도 임계값 (선택, 기본값: `0.55`)
+- `RAG_MIN_SCORE`: 최소 코사인 유사도 임계값 (선택, 기본값: `0.65`)
 - `DATABASE_PATH`: SQLite DB 파일 경로 (기본값: `data/board.db`)
 - `PORT`: 서버 포트 (기본값: `8000`)
 
@@ -91,7 +91,7 @@ SQLite(`data/board.db`)에 아래 5개 테이블로 구성하며, [`data/seed_po
 2. **Chunking (`chunk_text`)**: 긴 문서를 `chunk_size=500`, `chunk_overlap=100` 기준으로 줄바꿈/공백 경계를 우선해 분할하며, 여러 chunk로 나뉠 경우 각 후속 chunk 상단에 `[게시글 #ID | 제목: ...]` 헤더를 붙여 문맥을 유지합니다.
 3. **Embedding 및 저장 (`embed_texts`, `post_chunks`)**: Gemini `gemini-embedding-001` 모델(768차원, 문서 인덱싱 시 `RETRIEVAL_DOCUMENT`, 질문 시 `RETRIEVAL_QUERY`)로 임베딩 벡터를 생성해 SQLite `post_chunks` 테이블에 메타데이터(`post_id`, `post_title`, `chunk_index`)와 함께 저장합니다.
 4. **인덱스 갱신**: 게시글 작성/수정 및 댓글 작성 시 해당 게시글의 chunk만 재임베딩해 동기화하고, 게시글 삭제 시 `ON DELETE CASCADE`로 자동 삭제됩니다. 최초 질의 시 미인덱싱 게시글은 자동으로 지연 인덱싱(`ensure_indexed`)되며, `python -m app.rag --reindex`로 전체 재구축할 수 있습니다.
-5. **Top-k 검색 및 근거 부족 처리 (`search_chunks`, `ask_rag`)**: 질문 임베딩과 저장된 chunk 임베딩의 코사인 유사도를 계산해 `RAG_MIN_SCORE`(기본 `0.55`) 이상인 상위 `top_k=3`개 chunk를 추출합니다. 기준을 넘는 게시글이 없으면 LLM을 호출하지 않고 근거 부족 안내를 반환하며, 기준을 넘는 경우에만 `질문 + context`를 `gemini-4-hydrogen`에 전달해 출처(`post_id`, `title`)와 함께 답변합니다.
+5. **Top-k 검색 및 근거 부족 처리 (`search_chunks`, `ask_rag`)**: 질문 임베딩과 저장된 chunk 임베딩의 코사인 유사도를 계산해 `RAG_MIN_SCORE`(기본 `0.65`) 이상인 상위 `top_k=3`개 chunk를 추출합니다. 기준을 넘는 게시글이 없거나 LLM이 게시판에 없는 내용으로 판단하면 `grounded=false`와 빈 출처(`sources: []`)를 반환해 UI에서 참고 게시글 영역을 숨깁니다.
 
 ## 8. MCP tool 목록
 
