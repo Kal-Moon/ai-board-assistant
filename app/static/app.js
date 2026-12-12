@@ -322,20 +322,63 @@ document.getElementById("btn-ai-close").addEventListener("click", () => {
   aiPanel.classList.add("hidden");
 });
 
-document.getElementById("ai-form").addEventListener("submit", (event) => {
+document.getElementById("ai-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = document.getElementById("ai-question");
+  const submitBtn = event.currentTarget.querySelector('button[type="submit"]');
   const question = input.value.trim();
   if (!question) return;
 
   const answerEl = document.getElementById("ai-answer");
   const sourcesEl = document.getElementById("ai-sources");
 
-  answerEl.classList.remove("muted");
-  answerEl.textContent = `[질문: ${question}]\nRAG 질의응답 API(POST /api/rag/ask)는 Day 3에서 연동될 예정입니다.`;
+  submitBtn.disabled = true;
+  answerEl.classList.remove("muted", "error");
+  answerEl.textContent = "게시판에서 근거를 검색하고 답변을 생성하는 중...";
+  sourcesEl.innerHTML = '<li class="muted">검색 중...</li>';
 
-  sourcesEl.innerHTML = '<li class="muted">Day 3 RAG 연동 후 참고 게시글이 표시됩니다.</li>';
-  input.value = "";
+  try {
+    const res = await fetch("/api/rag/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || "AI 답변 생성에 실패했습니다.");
+    }
+
+    const data = await res.json();
+    answerEl.textContent = data.answer;
+    sourcesEl.innerHTML = "";
+
+    const sources = data.sources || [];
+    if (sources.length === 0) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = "참고할 관련 게시글이 없습니다.";
+      sourcesEl.appendChild(li);
+    } else {
+      sources.forEach((src) => {
+        const li = document.createElement("li");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "post-link";
+        btn.textContent = `#${src.post_id} ${src.title}`;
+        btn.addEventListener("click", () => openPostDetail(src.post_id));
+        li.appendChild(btn);
+        sourcesEl.appendChild(li);
+      });
+    }
+    input.value = "";
+  } catch (err) {
+    answerEl.classList.add("error");
+    answerEl.textContent = err.message;
+    sourcesEl.innerHTML = '<li class="muted">참고 게시글을 불러오지 못했습니다.</li>';
+  } finally {
+    submitBtn.disabled = false;
+  }
 });
 
 // 초기 로드

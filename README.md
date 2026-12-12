@@ -10,8 +10,8 @@
 - Frontend: Vanilla HTML / CSS / JavaScript (`fetch` API)
 - Backend: FastAPI, Uvicorn, Pydantic
 - Database: SQLite (`sqlite3`)
-- AI API: (Day 2 연동 예정)
-- Vector Store: (Day 2~3 연동 예정)
+- AI API: OpenAI API (`gpt-4o-mini`, `text-embedding-3-small`)
+- Vector Store: SQLite `post_chunks` 테이블 + 코사인 유사도 Top-k 검색
 - MCP / Agent: (Day 4~5 연동 예정)
 
 ### 언어 및 기술 선택 이유
@@ -19,8 +19,9 @@
 - **Python / FastAPI (Backend)**
   - Day 2~5에서 구현할 LLM API 호출, RAG(임베딩·벡터 검색), MCP Tool, Agent까지 **Python 단일 생태계**에서 바로 연동하기 위해 Python을 선택했습니다.
   - Flask 대신 **FastAPI**를 선택한 이유는, Python 타입 힌트와 Pydantic을 통해 API 요청 데이터를 **자동 검증**해 주기 때문입니다.
-- **SQLite (Database)**
-  - 별도의 DB 서버 프로세스 없이 앱 내부에서 로컬 파일(`data/board.db`)을 직접 읽고 쓰는 내장형(Embedded) DB로, 로컬 개발·시연 환경에서 설치 부담 없이 빠르게 실행할 수 있어 선택했습니다.
+- **SQLite (Database & Vector Store)**
+  - 별도의 DB/벡터 서버 프로세스 없이 앱 내부에서 로컬 파일(`data/board.db`)을 직접 읽고 쓰는 내장형(Embedded) DB로, 로컬 개발·시연 환경에서 설치 부담 없이 빠르게 실행할 수 있어 선택했습니다.
+  - 게시글 수(수십~수백 건) 규모에서는 `post_chunks` 테이블에 chunk 텍스트·메타데이터(`post_id`, `post_title`)·임베딩 벡터를 함께 저장하고 코사인 유사도로 Top-k 검색을 수행하는 방식이 가장 단순하고 `ON DELETE CASCADE`로 삭제 동기화까지 깔끔합니다.
 - **Vanilla HTML / CSS / JavaScript (Frontend)**
   - 이번 과제의 핵심은 프런트엔드 고도화가 아니라 AI 기능(RAG·MCP·Agent) 구현이고, 게시판 UI는 최소 4개 화면만 필요하므로 React 별도 개발 서버·빌드 설정 없이 FastAPI 서버 하나로 단순하게 운영하기 위해 순수 HTML/CSS/JS(`fetch`)를 선택했습니다.
 
@@ -30,15 +31,24 @@
 # 1. 의존성 설치
 pip install -r requirements.txt
 
-# 2. 초기 게시글 시드 데이터 적재 (재실행 시 중복 적재 방지, 초기화는 --reset)
+# 2. 환경 변수 설정 (.env 생성 후 OPENAI_API_KEY 입력)
+cp .env.example .env
+
+# 3. 초기 게시글 시드 데이터 적재 (재실행 시 중복 적재 방지, 초기화는 --reset)
 python -m app.seed
 
-# 3. 서버 실행 (접속: http://127.0.0.1:8000)
+# 4. (선택) LLM 연동 및 RAG 인덱스 사전 구축 확인
+python -m app.rag --ping "안녕하세요"
+python -m app.rag --reindex
+
+# 5. 서버 실행 (접속: http://127.0.0.1:8000)
 uvicorn app.main:app --reload
 ```
 
 `.env` 환경 변수 (`.env.example` 참고):
-- `OPENAI_API_KEY`: LLM API 키 (Day 2~5 연동 시 사용)
+- `OPENAI_API_KEY`: OpenAI API 키 (필수, RAG 임베딩 및 답변 생성에 사용)
+- `OPENAI_CHAT_MODEL`: 답변 생성 모델 (선택, 기본값: `gpt-4o-mini`)
+- `OPENAI_EMBEDDING_MODEL`: 임베딩 모델 (선택, 기본값: `text-embedding-3-small`)
 - `DATABASE_PATH`: SQLite DB 파일 경로 (기본값: `data/board.db`)
 - `PORT`: 서버 포트 (기본값: `8000`)
 
@@ -61,21 +71,26 @@ uvicorn app.main:app --reload
 | `PUT` | `/api/posts/<id>` | 게시글 수정 |
 | `DELETE` | `/api/posts/<id>` | 게시글 삭제 |
 | `POST` | `/api/posts/<id>/comments` | 댓글 작성 |
-| `POST` | `/api/rag/ask` | 게시판 데이터 기반 RAG 질의응답 (Day 3 예정) |
+| `POST` | `/api/rag/ask` | 게시판 데이터 기반 RAG 질의응답 |
 | `POST` | `/api/agent/run` | 자연어 요청 기반 Agent 실행 (Day 5 예정) |
 
 ## 6. 데이터 구조
 
-SQLite(`data/board.db`)에 아래 4개 테이블로 구성하며, [`data/seed_posts.json`](data/seed_posts.json)에 정글 학습 Q&A·알고리즘·OS/네트워크·RAG/MCP·회고 주제의 게시글 **32개**(댓글 40개) 시드 데이터를 포함합니다.
+SQLite(`data/board.db`)에 아래 5개 테이블로 구성하며, [`data/seed_posts.json`](data/seed_posts.json)에 정글 학습 Q&A·알고리즘·OS/네트워크·RAG/MCP·회고 주제의 게시글 **32개**(댓글 40개) 시드 데이터를 포함합니다.
 
 - `posts`: `id`, `title`, `body`, `author`, `created_at`
 - `comments`: `id`, `post_id`, `author`, `body`, `created_at`
 - `tags`: `id`, `name`
 - `post_tags`: `post_id`, `tag_id`
+- `post_chunks`: `id`, `post_id`, `post_title`, `chunk_index`, `content`, `embedding`, `updated_at`
 
 ## 7. RAG 구현 방식
 
-<!-- 문서 변환(제목/본문/태그/댓글), Chunking, Embedding, Top-k 검색, 출처 표기, 근거 부족 처리 -->
+1. **문서 변환 (`build_post_document`)**: 게시글의 `제목`, `태그`, `본문`, `댓글(작성자·내용)`을 하나의 검색용 텍스트 문서로 결합합니다.
+2. **Chunking (`chunk_text`)**: 긴 문서를 `chunk_size=500`, `chunk_overlap=100` 기준으로 줄바꿈/공백 경계를 우선해 분할하며, 여러 chunk로 나뉠 경우 각 후속 chunk 상단에 `[게시글 #ID | 제목: ...]` 헤더를 붙여 문맥을 유지합니다.
+3. **Embedding 및 저장 (`embed_texts`, `post_chunks`)**: OpenAI `text-embedding-3-small` 모델로 각 chunk의 임베딩 벡터를 생성해 SQLite `post_chunks` 테이블에 메타데이터(`post_id`, `post_title`, `chunk_index`)와 함께 저장합니다.
+4. **인덱스 갱신**: 게시글 작성/수정 및 댓글 작성 시 해당 게시글의 chunk만 재임베딩해 동기화하고, 게시글 삭제 시 `ON DELETE CASCADE`로 자동 삭제됩니다. 최초 질의 시 미인덱싱 게시글은 자동으로 지연 인덱싱(`ensure_indexed`)되며, `python -m app.rag --reindex`로 전체 재구축할 수 있습니다.
+5. **Top-k 검색 및 근거 부족 처리 (`search_chunks`, `ask_rag`)**: 질문 임베딩과 저장된 chunk 임베딩의 코사인 유사도를 계산해 `min_score=0.35` 이상인 상위 `top_k=3`개 chunk를 추출합니다. 기준을 넘는 게시글이 없으면 LLM을 호출하지 않고 근거 부족 안내를 반환하며, 기준을 넘는 경우에만 `질문 + context`를 `gpt-4o-mini`에 전달해 출처(`post_id`, `title`)와 함께 답변합니다.
 
 ## 8. MCP tool 목록
 

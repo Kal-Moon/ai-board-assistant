@@ -25,11 +25,12 @@ def seed_database(
         if reset:
             conn.executescript(
                 """
+                DELETE FROM post_chunks;
                 DELETE FROM post_tags;
                 DELETE FROM comments;
                 DELETE FROM posts;
                 DELETE FROM tags;
-                DELETE FROM sqlite_sequence WHERE name IN ('posts', 'comments', 'tags');
+                DELETE FROM sqlite_sequence WHERE name IN ('posts', 'comments', 'tags', 'post_chunks');
                 """
             )
         existing_posts = conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0]

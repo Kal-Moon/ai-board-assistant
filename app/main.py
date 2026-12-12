@@ -14,6 +14,7 @@ from app.database import (
     list_posts,
     update_post,
 )
+from app.rag import RagConfigError, RagRuntimeError, ask_rag, try_sync_post_index
 from app.schemas import (
     CommentCreate,
     CommentResponse,
@@ -21,6 +22,8 @@ from app.schemas import (
     PostDetail,
     PostSummary,
     PostUpdate,
+    RagAskRequest,
+    RagAskResponse,
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -60,12 +63,14 @@ def api_get_post(post_id: int):
 
 @app.post("/api/posts", response_model=PostDetail, status_code=status.HTTP_201_CREATED)
 def api_create_post(payload: PostCreate):
-    return create_post(
+    post = create_post(
         title=payload.title,
         body=payload.body,
         author=payload.author,
         tags=payload.tags,
     )
+    try_sync_post_index(post["id"])
+    return post
 
 
 @app.put("/api/posts/{post_id}", response_model=PostDetail)
@@ -81,6 +86,7 @@ def api_update_post(post_id: int, payload: PostUpdate):
             status_code=status.HTTP_404_NOT_FOUND,
             detail="게시글을 찾을 수 없습니다.",
         )
+    try_sync_post_index(post_id)
     return post
 
 
@@ -111,4 +117,22 @@ def api_create_comment(post_id: int, payload: CommentCreate):
             status_code=status.HTTP_404_NOT_FOUND,
             detail="게시글을 찾을 수 없습니다.",
         )
+    try_sync_post_index(post_id)
     return comment
+
+
+@app.post("/api/rag/ask", response_model=RagAskResponse)
+def api_rag_ask(payload: RagAskRequest):
+    try:
+        return ask_rag(question=payload.question, top_k=payload.top_k)
+    except RagConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except RagRuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+

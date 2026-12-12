@@ -1,0 +1,182 @@
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import rag
+from app.database import list_all_chunks
+from app.main import app
+from app.seed import seed_database
+
+KEYWORDS = [
+    "프로세스",
+    "스레드",
+    "컨텍스트",
+    "tcp",
+    "handshake",
+    "chunk",
+    "rag",
+    "다익스트라",
+    "데드락",
+    "마라탕",
+]
+
+
+def fake_embed_texts(texts: list[str]) -> list[list[float]]:
+    vectors: list[list[float]] = []
+    for text in texts:
+        lower = text.lower()
+        vectors.append([float(lower.count(word)) for word in KEYWORDS])
+    return vectors
+
+
+@pytest.fixture()
+def rag_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    db_file = tmp_path / "test_rag.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    seed_database(db_path=db_file)
+    monkeypatch.setattr(rag, "embed_texts", fake_embed_texts)
+
+    captured_prompts: list[dict[str, str | None]] = []
+
+    def fake_ask_llm(prompt: str, system_prompt: str | None = None) -> str:
+        captured_prompts.append({"prompt": prompt, "system_prompt": system_prompt})
+        return "게시글 근거를 바탕으로 정리한 테스트 답변입니다."
+
+    monkeypatch.setattr(rag, "ask_llm", fake_ask_llm)
+
+    with TestClient(app) as test_client:
+        yield test_client, db_file, captured_prompts
+
+
+def test_build_post_document_includes_title_tags_body_and_comments():
+    doc = rag.build_post_document(
+        {
+            "id": 1,
+            "title": "프로세스와 스레드",
+            "tags": ["OS", "스레드"],
+            "body": "메모리 공유 영역이 헷갈립니다.",
+            "comments": [{"author": "지연", "body": "Heap은 공유하고 Stack은 독립입니다."}],
+        }
+    )
+    assert "제목: 프로세스와 스레드" in doc
+    assert "태그: OS, 스레드" in doc
+    assert "메모리 공유 영역이 헷갈립니다." in doc
+    assert "지연: Heap은 공유하고 Stack은 독립입니다." in doc
+
+
+def test_chunk_text_splits_long_text_with_overlap():
+    long_text = " ".join(f"문장{i:03d}" for i in range(200))
+    chunks = rag.chunk_text(long_text, chunk_size=200, chunk_overlap=40)
+    assert len(chunks) > 2
+    assert all(len(chunk) <= 200 for chunk in chunks)
+    # Adjacent chunks should share overlapping tokens
+    tail_token = chunks[0].split()[-1]
+    assert tail_token in chunks[1]
+
+
+def test_cosine_similarity_basic():
+    assert rag.cosine_similarity([1.0, 0.0], [1.0, 0.0]) == pytest.approx(1.0)
+    assert rag.cosine_similarity([1.0, 0.0], [0.0, 1.0]) == pytest.approx(0.0)
+    assert rag.cosine_similarity([0.0, 0.0], [1.0, 1.0]) == 0.0
+
+
+def test_rag_ask_returns_grounded_answer_and_sources(rag_client):
+    test_client, db_file, captured_prompts = rag_client
+
+    res = test_client.post(
+        "/api/rag/ask",
+        json={"question": "프로세스와 스레드 컨텍스트 차이가 뭐야?", "top_k": 3},
+    )
+    assert res.status_code == 200
+    data = res.json()
+
+    assert data["grounded"] is True
+    assert data["answer"] == "게시글 근거를 바탕으로 정리한 테스트 답변입니다."
+    assert 1 <= len(data["sources"]) <= 3
+    assert all("post_id" in src and "title" in src for src in data["sources"])
+    assert any("스레드" in src["title"] for src in data["sources"])
+
+    # Verify seed posts were indexed into post_chunks
+    chunks = list_all_chunks(db_path=db_file)
+    assert len(chunks) >= 30
+
+    # Verify question + retrieved context were passed to LLM
+    assert len(captured_prompts) == 1
+    assert "프로세스와 스레드 컨텍스트 차이가 뭐야?" in captured_prompts[0]["prompt"]
+    assert "[참고 1 |" in captured_prompts[0]["prompt"]
+
+
+def test_rag_ask_returns_insufficient_evidence_for_unrelated_question(rag_client):
+    test_client, _, captured_prompts = rag_client
+
+    res = test_client.post(
+        "/api/rag/ask",
+        json={"question": "오늘 점심으로 추천할 만한 맛집 메뉴가 있나요?"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+
+    assert data["grounded"] is False
+    assert data["sources"] == []
+    assert "근거가 부족" in data["answer"]
+    assert captured_prompts == []
+
+
+def test_index_sync_on_create_update_comment_and_delete(rag_client):
+    test_client, db_file, _ = rag_client
+
+    # Create post -> indexed automatically
+    create_res = test_client.post(
+        "/api/posts",
+        json={
+            "title": "마라탕 맛집 정리",
+            "body": "초기 내용",
+            "author": "sk",
+            "tags": ["맛집"],
+        },
+    )
+    assert create_res.status_code == 201
+    post_id = create_res.json()["id"]
+
+    chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
+    assert len(chunks) == 1
+    assert chunks[0]["post_title"] == "마라탕 맛집 정리"
+
+    # Add comment -> index refreshed with comment content
+    comment_res = test_client.post(
+        f"/api/posts/{post_id}/comments",
+        json={"author": "테스터", "body": "마라탕 2단계 추천합니다."},
+    )
+    assert comment_res.status_code == 201
+    chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
+    assert "마라탕 2단계 추천합니다." in chunks[0]["content"]
+
+    # Update post -> index refreshed with new title/body
+    update_res = test_client.put(
+        f"/api/posts/{post_id}",
+        json={"title": "수정된 마라탕 가이드", "body": "변경된 본문", "tags": ["음식"]},
+    )
+    assert update_res.status_code == 200
+    chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
+    assert chunks[0]["post_title"] == "수정된 마라탕 가이드"
+    assert "변경된 본문" in chunks[0]["content"]
+
+    # Delete post -> chunks deleted via ON DELETE CASCADE
+    delete_res = test_client.delete(f"/api/posts/{post_id}")
+    assert delete_res.status_code == 204
+    chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
+    assert chunks == []
+
+
+def test_rag_ask_returns_503_when_api_key_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    db_file = tmp_path / "no_key.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    seed_database(db_path=db_file)
+
+    with TestClient(app) as test_client:
+        res = test_client.post("/api/rag/ask", json={"question": "프로세스와 스레드 차이"})
+        assert res.status_code == 503
+        assert "OPENAI_API_KEY" in res.json()["detail"]

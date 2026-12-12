@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -74,8 +75,20 @@ def init_db(db_path: Path | None = None) -> None:
                 FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS post_chunks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                post_id INTEGER NOT NULL,
+                post_title TEXT NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                embedding TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+            );
+
             CREATE INDEX IF NOT EXISTS idx_comments_post_id ON comments(post_id);
             CREATE INDEX IF NOT EXISTS idx_post_tags_tag_id ON post_tags(tag_id);
+            CREATE INDEX IF NOT EXISTS idx_post_chunks_post_id ON post_chunks(post_id);
             """
         )
 
@@ -283,3 +296,73 @@ def delete_post(post_id: int, db_path: Path | None = None) -> bool:
     with get_connection(db_path) as conn:
         cursor = conn.execute("DELETE FROM posts WHERE id = ?", (post_id,))
         return cursor.rowcount > 0
+
+
+def delete_post_chunks(post_id: int, db_path: Path | None = None) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM post_chunks WHERE post_id = ?", (post_id,))
+
+
+def replace_post_chunks(
+    post_id: int,
+    post_title: str,
+    chunks: list[str],
+    embeddings: list[list[float]],
+    db_path: Path | None = None,
+) -> int:
+    timestamp = datetime.now().isoformat(timespec="seconds")
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM post_chunks WHERE post_id = ?", (post_id,))
+        for idx, (content, vector) in enumerate(zip(chunks, embeddings)):
+            conn.execute(
+                """
+                INSERT INTO post_chunks (post_id, post_title, chunk_index, content, embedding, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (post_id, post_title, idx, content, json.dumps(vector), timestamp),
+            )
+    return len(chunks)
+
+
+def list_all_chunks(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, post_id, post_title, chunk_index, content, embedding, updated_at
+            FROM post_chunks
+            ORDER BY post_id ASC, chunk_index ASC
+            """
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "post_id": row["post_id"],
+            "post_title": row["post_title"],
+            "chunk_index": row["chunk_index"],
+            "content": row["content"],
+            "embedding": json.loads(row["embedding"]),
+            "updated_at": row["updated_at"],
+        }
+        for row in rows
+    ]
+
+
+def list_all_post_ids(db_path: Path | None = None) -> list[int]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute("SELECT id FROM posts ORDER BY id ASC").fetchall()
+    return [int(row["id"]) for row in rows]
+
+
+def list_unindexed_post_ids(db_path: Path | None = None) -> list[int]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT p.id
+            FROM posts p
+            LEFT JOIN post_chunks pc ON pc.post_id = p.id
+            WHERE pc.id IS NULL
+            ORDER BY p.id ASC
+            """
+        ).fetchall()
+    return [int(row["id"]) for row in rows]
+
