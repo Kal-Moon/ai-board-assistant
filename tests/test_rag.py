@@ -217,3 +217,31 @@ def test_comment_noise_and_toxicity_filtering_for_rag():
     assert "가치도 없어요" not in doc
     assert "Nitpick(선택 수정)" in doc
     assert "걸러내고" in rag.SYSTEM_RULES
+
+
+def test_rrf_parent_child_reranker_and_eval_harness():
+    from ai import eval_rag
+
+    fake = fresh_db(index=True, script=['{"scores": {"6": 10, "7": 2, "1": 1}}'])
+    # 1) RRF + 경량 Cross-Feature Reranker
+    hits = rag.search("다익스트라 음수 간선", hybrid=True, rerank=True)
+    assert hits and hits[0]["post_id"] == 6
+    assert hits[0]["rrf_score"] > 0 and hits[0]["rerank_score"] >= hits[0]["score"]
+
+    # 2) Parent-Child(Small-to-Big): 매칭 청크가 짧아도 부모 글 전체(댓글 포함)로 확장
+    narrow_results = [{"post_id": 1, "title": "프로세스와 스레드는 무엇이 다른가요?", "chunks": ["짧은 일부 청크"]}]
+    expanded = rag.reference_block(narrow_results, expand_parent=True)
+    assert "스택과 레지스터" in expanded  # 부모 글의 댓글 내용까지 자동 포함
+
+    # 3) LLM Reranker 모드 검증
+    llm_reranked = rag.rerank_results("다익스트라 음수 간선", list(hits), use_llm=True)
+    assert llm_reranked[0]["post_id"] == 6 and llm_reranked[0]["rerank_score"] == 1.0
+    assert len(fake.calls) == 1
+
+    # 4) 정량 평가 하네스(Recall@1, Recall@3, MRR, OOD) 동작 확인
+    report = eval_rag.evaluate_mode(
+        hybrid=True, rerank=True,
+        cases=[{"query": "다익스트라에서 음수 간선이 안 되는 이유", "expected": {6}}],
+        ood_cases=["양자 컴퓨터 큐비트 에러 정정 알고리즘"],
+    )
+    assert report["recall_at_1"] == 1.0 and report["mrr"] == 1.0 and report["ood_rejection_rate"] == 1.0

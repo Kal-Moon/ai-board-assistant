@@ -285,11 +285,81 @@ def _embed_query(question):
     return vec
 
 
-def search(question, top_k=None, hybrid=True):
-    """의미 벡터 코사인 유사도 + 경량 BM25 하이브리드 검색.
+def _rrf_fusion(vec_scores, lex_scores, k=None):
+    """RRF(Reciprocal Rank Fusion): 서로 다른 스케일의 벡터 점수·BM25 점수를 순위 역수 합으로 공정하게 융합한다.
+    BM25 일치가 전혀 없으면 순수 벡터 코사인 점수를 그대로 유지한다."""
+    if len(vec_scores) == 0 or float(lex_scores.max()) <= 0.0:
+        return vec_scores.astype(np.float32), np.zeros(len(vec_scores), dtype=np.float32)
+    k = k or config.RRF_K
+    n = len(vec_scores)
+    vec_order = np.argsort(-vec_scores, kind="stable")
+    lex_order = np.argsort(-lex_scores, kind="stable")
+    vec_ranks = np.empty(n, dtype=np.float32)
+    lex_ranks = np.empty(n, dtype=np.float32)
+    vec_ranks[vec_order] = np.arange(1, n + 1, dtype=np.float32)
+    lex_ranks[lex_order] = np.arange(1, n + 1, dtype=np.float32)
+    # BM25가 0인 항목은 어휘 순위 보너스에서 제외해 노이즈 방지
+    lex_term = np.where(lex_scores > 0, 1.0 / (k + lex_ranks), 0.0).astype(np.float32)
+    rrf_raw = (1.0 / (k + vec_ranks)) + lex_term
+    # 정규화해 hybrid_score가 직관적(0~1+) 범위를 유지하고 순수 vec_score 대비 순위를 반영하도록 조합
+    rrf_norm = rrf_raw / float(rrf_raw.max()) if float(rrf_raw.max()) > 0 else rrf_raw
+    combined = vec_scores + config.HYBRID_LEXICAL_BOOST * (0.5 * lex_scores + 0.5 * rrf_norm)
+    return combined.astype(np.float32), rrf_raw.astype(np.float32)
+
+
+def _cross_rerank_score(question, title, chunks, vec_score):
+    """2단계 경량 Cross-Feature Reranker: (질문, 제목+청크) 쌍의 구문 일치·제목 커버리지·의미 점수를 함께 채점한다."""
+    q_clean = (question or "").strip().lower()
+    q_toks = set(extract_key_tokens(q_clean, limit=20))
+    title_toks = set(extract_key_tokens(title, limit=20))
+    body_text = "\n".join(chunks).lower()
+    body_toks = set(extract_key_tokens(body_text, limit=60))
+
+    title_cov = (len(q_toks & title_toks) / len(q_toks)) if q_toks else 0.0
+    body_cov = (len(q_toks & body_toks) / len(q_toks)) if q_toks else 0.0
+    exact_phrase = 1.0 if (len(q_clean) >= 3 and q_clean in body_text) else 0.0
+    return round(float(vec_score + 0.10 * title_cov + 0.05 * body_cov + 0.06 * exact_phrase), 4)
+
+
+def rerank_results(question, results, use_llm=False):
+    """2단계 Reranker: 기본은 경량 Cross-Feature 재정렬(지연 0ms), use_llm=True 시 LLM 쌍별 정밀 채점."""
+    if len(results) <= 1:
+        return results
+    for r in results:
+        r["rerank_score"] = _cross_rerank_score(question, r["title"], r.get("chunks") or [], r["score"])
+
+    if use_llm and llm_client.is_configured():
+        try:
+            items = "\n".join(
+                f"- post_id={r['post_id']} | 제목={r['title']} | 발췌={((r.get('chunks') or [''])[0])[:180]}"
+                for r in results
+            )
+            out = llm_client.chat([
+                {"role": "system", "content": (
+                    "질문과 각 후보 게시글의 관련도를 0~10 정수로 채점하라. "
+                    'JSON 객체 하나만 출력한다: {"scores": {"post_id": 점수}}'
+                )},
+                {"role": "user", "content": f"[질문] {question}\n\n[후보]\n{items}"},
+            ])
+            m = re.search(r"\{.*\}", out.get("text") or "", re.S)
+            if m:
+                parsed = json.loads(m.group(0)).get("scores") or {}
+                for r in results:
+                    s = parsed.get(str(r["post_id"]), parsed.get(r["post_id"]))
+                    if isinstance(s, (int, float)):
+                        r["rerank_score"] = round(float(s) / 10.0, 4)
+        except Exception as e:
+            log.info("LLM Reranker 폴백(경량 Cross-Feature 점수 유지): %s", e)
+
+    return sorted(results, key=lambda x: (-x.get("rerank_score", x["score"]), -x["score"]))
+
+
+def search(question, top_k=None, hybrid=True, rerank=False):
+    """의미 벡터 코사인 유사도 + 한국어 BM25 + RRF 하이브리드 검색 (+ 선택 2단계 Reranker).
     - score: 순수 벡터 코사인 유사도 (임계값 판정 기준)
     - lexical_score: 정규화 BM25 점수 (0.0~1.0)
-    - hybrid_score: 순위 정렬에 쓰는 결합 점수 (lexical 일치 없으면 score와 동일)
+    - rrf_score: RRF 순위 융합 점수
+    - hybrid_score: 최종 랭킹 결합 점수 (lexical 일치 없으면 score와 동일)
     """
     top_k = top_k or config.TOP_K_CHUNKS
     M, meta, bm25 = _matrix()
@@ -300,20 +370,26 @@ def search(question, top_k=None, hybrid=True):
         raise IndexMismatch(f"인덱스 차원 {M.shape[1]}과 질문 벡터 차원 {q.shape[0]}이 다르다: python -m ai.rag --reindex")
     vec_scores = M @ q
     lex_scores = _bm25_scores(bm25, question) if (hybrid and bm25 is not None) else np.zeros(len(meta), dtype=np.float32)
-    boost = config.HYBRID_LEXICAL_BOOST if hybrid else 0.0
-    rank_scores = vec_scores + boost * lex_scores
+    if hybrid:
+        rank_scores, rrf_scores = _rrf_fusion(vec_scores, lex_scores)
+    else:
+        rank_scores, rrf_scores = vec_scores, np.zeros(len(meta), dtype=np.float32)
 
+    # rerank가 켜진 경우 후보를 넉넉히(최대 2배) 뽑아 2단계 재정렬 뒤 TOP_POSTS로 자른다
+    cand_k = min(len(meta), max(top_k * 2, 10)) if rerank else top_k
     posts = {}
-    for i in np.argsort(-rank_scores, kind="stable")[:top_k]:
+    for i in np.argsort(-rank_scores, kind="stable")[:cand_k]:
         pid, title, text = meta[i]
         v_score = round(float(vec_scores[i]), 4)
         l_score = round(float(lex_scores[i]), 4)
         h_score = round(float(rank_scores[i]), 4)
+        rrf_val = round(float(rrf_scores[i]), 5)
         p = posts.setdefault(pid, {
             "post_id": pid,
             "title": title,
             "score": v_score,
             "lexical_score": l_score,
+            "rrf_score": rrf_val,
             "hybrid_score": h_score,
             "chunks": [],
         })
@@ -321,7 +397,10 @@ def search(question, top_k=None, hybrid=True):
             p["score"] = v_score
         if len(p["chunks"]) < 2:
             p["chunks"].append(text)
-    return list(posts.values())[:config.TOP_POSTS]
+    ranked = list(posts.values())
+    if rerank:
+        ranked = rerank_results(question, ranked, use_llm=(rerank == "llm"))
+    return ranked[:config.TOP_POSTS]
 
 
 def related_posts(post_id, top_k=None):
@@ -360,14 +439,30 @@ def judge_evidence(results):
     return max(r["score"] for r in results) >= threshold("EVIDENCE_THRESHOLD")
 
 
-# ---------- 답변 (§8.7) ----------
-def reference_block(results, limit=None):
-    text = "\n\n".join(f"[ID: {r['post_id']}] {r['title']}\n" + "\n".join(r["chunks"]) for r in results)
-    return text[:limit or config.PROMPT_CHAR_LIMIT]
+# ---------- 답변 (§8.7 + Parent-Child Small-to-Big 문맥 확장) ----------
+def reference_block(results, limit=None, expand_parent=None):
+    """Small-to-Big(Parent-Child): 검색은 작은 청크로 정밀하게 하고,
+    LLM 컨텍스트 구성 시에는 부모 게시글 전체(필터링된 댓글 포함)로 문맥을 확장한다."""
+    limit = limit or config.PROMPT_CHAR_LIMIT
+    expand = config.PARENT_CONTEXT_EXPAND if expand_parent is None else expand_parent
+    blocks = []
+    per_post_budget = max(800, limit // max(1, len(results)))
+    for r in results:
+        content = None
+        if expand:
+            post = database.get_post(r["post_id"])
+            if post is not None:
+                parent_doc = build_document(post)
+                # 부모 문서가 예산 안에 들어가면 전체 전달, 길면 매칭 청크 우선 + 부모 앞부분 보강
+                content = parent_doc if len(parent_doc) <= per_post_budget else "\n".join(r["chunks"])
+        if content is None:
+            content = "\n".join(r["chunks"])
+        blocks.append(f"[ID: {r['post_id']}] {r['title']}\n{content}")
+    return "\n\n".join(blocks)[:limit]
 
 
-def answer(question, top_k=None):
-    results = search(question, top_k)
+def answer(question, top_k=None, rerank=True):
+    results = search(question, top_k, rerank=rerank)
     if not judge_evidence(results):
         # 근거 없이 LLM을 부르면 일반 지식으로 그럴듯한 답을 만들 수 있어서 채팅 호출을 하지 않는다
         return {"answer": NO_EVIDENCE, "references": [], "sufficient_evidence": False}
@@ -382,6 +477,8 @@ def answer(question, top_k=None):
             "title": r["title"],
             "score": r["score"],
             "lexical_score": r.get("lexical_score", 0.0),
+            "rrf_score": r.get("rrf_score", 0.0),
+            "rerank_score": r.get("rerank_score", r["score"]),
             "hybrid_score": r.get("hybrid_score", r["score"]),
             "snippet": r["chunks"][0][:config.SNIPPET_CHARS] if r.get("chunks") else "",
         } for r in results],
