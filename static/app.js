@@ -179,6 +179,53 @@ async function initList() {
   const urlParams = new URLSearchParams(location.search);
   const initialTag = urlParams.get("tag") || "";
 
+  function renderTagBars(tags) {
+    const barsEl = $("#tag-bars");
+    const stackEl = $("#tag-stack");
+    const noteEl = $("#hero-bar-note");
+    if (!barsEl || !stackEl) return;
+    const top = (tags || []).slice(0, 6);
+    barsEl.replaceChildren();
+    stackEl.replaceChildren();
+    if (!top.length) {
+      barsEl.append(el("p", "집계된 태그가 없습니다.", { class: "note" }));
+      return;
+    }
+    const maxCount = Math.max(...top.map((t) => t.count), 1);
+    const barClasses = ["hot", "s2", "s1", "s1", "s2", "s1"];
+    top.forEach((t, idx) => {
+      const seg = el("span", null, {
+        class: `seg c${(idx % 6) + 1}`,
+        title: `${t.name}: ${t.count}개`,
+      });
+      seg.style.flex = String(t.count);
+      stackEl.append(seg);
+
+      const row = el("div", null, {
+        class: "row clickable",
+        title: `${t.name} 태그로 필터 (${t.count}개)`,
+      });
+      const track = el("span", null, { class: "track" });
+      const bar = el("span", null, { class: `bar ${barClasses[idx] || "s1"}` });
+      bar.style.width = `${Math.max(4, Math.round((t.count / maxCount) * 100))}%`;
+      track.append(bar);
+      row.append(
+        el("span", t.name, { class: "lab" }),
+        track,
+        el("span", `${t.count}개`, { class: "val" })
+      );
+      row.addEventListener("click", () => {
+        select.value = select.value === t.name ? "" : t.name;
+        updateChipActive(select.value);
+        load();
+      });
+      barsEl.append(row);
+    });
+    if (noteEl) {
+      noteEl.textContent = `상위 ${top.length}개 주제 · 전체 ${(tags || []).length}개 태그 (막대를 누르면 해당 주제로 필터됩니다)`;
+    }
+  }
+
   async function loadStats() {
     const stats = await api("/api/stats");
     if (failed(stats)) return null;
@@ -186,6 +233,7 @@ async function initList() {
     $("#stat-recent").textContent = `${stats.recent_posts}개`;
     $("#stat-index").textContent = `${stats.indexed_posts}/${stats.total_posts} (${stats.total_chunks}청크)`;
     $("#stat-mcp").textContent = `${(stats.mcp_tools || []).length}개`;
+    renderTagBars(stats.tags || []);
     return stats;
   }
 
@@ -912,7 +960,14 @@ async function initMonitor() {
 
       const tbody = $("#tool-log-rows");
       tbody.replaceChildren();
+      const statusCounts = { good: 0, ok: 0, poor: 0 };
+      const toolCounts = {};
       for (const t of logs.tool_logs) {
+        if (t.status === "success") statusCounts.good += 1;
+        else if (t.status === "execution_error") statusCounts.poor += 1;
+        else statusCounts.ok += 1;
+        toolCounts[t.tool_name] = (toolCounts[t.tool_name] || 0) + 1;
+
         const tr = el("tr");
         const stTd = el("td");
         stTd.append(el("span", t.status, { class: STATUS_CLASS[t.status] || "pill pill-muted" }));
@@ -926,6 +981,41 @@ async function initMonitor() {
           el("td", info.slice(0, 90), { class: "mono" })
         );
         tbody.append(tr);
+      }
+
+      const stackEl = $("#mon-status-stack");
+      const barsEl = $("#mon-tool-bars");
+      const cacheNote = $("#mon-cache-note");
+      if (stackEl && barsEl) {
+        stackEl.replaceChildren();
+        barsEl.replaceChildren();
+        const total = statusCounts.good + statusCounts.ok + statusCounts.poor;
+        if (total > 0) {
+          for (const [k, label] of [["good", "성공"], ["ok", "검증·미발견"], ["poor", "실행 오류"]]) {
+            if (statusCounts[k] > 0) {
+              const seg = el("span", null, { class: `seg ${k}`, title: `${label}: ${statusCounts[k]}회` });
+              seg.style.flex = String(statusCounts[k]);
+              stackEl.append(seg);
+            }
+          }
+          const entries = Object.entries(toolCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+          const maxC = Math.max(...entries.map((e) => e[1]), 1);
+          entries.forEach(([name, cnt], idx) => {
+            const row = el("div", null, { class: "row", title: `${name}: ${cnt}회` });
+            const track = el("span", null, { class: "track" });
+            const bar = el("span", null, { class: `bar ${idx === 0 ? "hot" : idx === 1 ? "s2" : "s1"}` });
+            bar.style.width = `${Math.max(5, Math.round((cnt / maxC) * 100))}%`;
+            track.append(bar);
+            row.append(el("span", name, { class: "lab mono" }), track, el("span", `${cnt}회`, { class: "val" }));
+            barsEl.append(row);
+          });
+        } else {
+          barsEl.append(el("p", "아직 Tool 호출 로그가 없습니다. 아래 워크벤치에서 실행해 보세요.", { class: "note" }));
+        }
+      }
+      if (cacheNote && !failed(stats)) {
+        const qc = stats.qa_cache || {};
+        cacheNote.textContent = `QA 캐시 ${qc.entries ?? 0}건 (적중 ${qc.hits ?? 0}회 · 역인덱스 토큰 ${qc.indexed_tokens ?? 0}개) · 최근 호출 성공 ${statusCounts.good} / 경고 ${statusCounts.ok} / 오류 ${statusCounts.poor}`;
       }
     }
   }
@@ -987,8 +1077,30 @@ async function initMonitor() {
   refreshAll();
 }
 
-// ---------- 상단 전용창 공통 컨트롤 (뒤로가기 · 새로고침) ----------
+// ---------- 상단 공통 컨트롤 (뒤로가기 · 새로고침 · 라이트/다크 테마 전환) ----------
 function initHeaderControls() {
+  const savedTheme = localStorage.getItem("board-theme");
+  if (savedTheme === "light" || savedTheme === "dark") {
+    document.documentElement.setAttribute("data-theme", savedTheme);
+  }
+  const themeBtn = $("#nav-theme");
+  const syncThemeLabel = () => {
+    if (!themeBtn) return;
+    const cur = document.documentElement.getAttribute("data-theme");
+    const isDark = cur ? cur === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    themeBtn.textContent = isDark ? "라이트" : "다크";
+  };
+  syncThemeLabel();
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme");
+      const isDark = cur ? cur === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+      const next = isDark ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("board-theme", next);
+      syncThemeLabel();
+    });
+  }
   const back = $("#nav-back");
   if (back) {
     back.addEventListener("click", () => {
