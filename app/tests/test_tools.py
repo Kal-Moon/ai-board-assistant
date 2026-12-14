@@ -105,8 +105,9 @@ class FakeModels:
     def __init__(self, reply):
         self.reply, self.calls = reply, 0
 
-    def generate_content(self, **_):
+    def generate_content(self, config, **_):
         self.calls += 1
+        assert llm.GUARD in config.system_instruction  # 모든 LLM 호출에 글 속 명령을 무시하라는 규칙이 붙는다
         return self.reply()
 
 
