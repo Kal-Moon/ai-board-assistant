@@ -135,6 +135,9 @@ assert prompt.lower().count("</context>") == 1 and '<post id="999">' not in prom
 page1, page2 = (web.get(f"/api/posts?page={n}").get_json() for n in (1, 2))
 assert page1["total"] == len(db.list_posts()) and len(page1["posts"]) == min(50, page1["total"]) and page2["posts"] == []
 assert web.get("/api/posts?tag=PINTOS").get_json()["total"] == 4
+assert page1["posts"] == db.list_posts()[:50]  # 한 쪽만 읽어도 전부 읽고 자른 것과 같다
+assert db.page_posts("", 3, 2) == (page1["total"], db.list_posts()[2:5])
+assert web.get(f"/api/posts?page={10 ** 30}").get_json()["posts"] == []
 
 
 # Gemini 응답 흉내: 빈 응답, 한도 초과 뒤 차단, 최대 반복

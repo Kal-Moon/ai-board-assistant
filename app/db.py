@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS agent_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, request TEXT, intent TEXT, steps TEXT, answer TEXT,
   tools_used TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS embeddings (key TEXT PRIMARY KEY, vector BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS posts_newest ON posts (created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS comments_by_post ON comments (post_id);
 """
 
 
@@ -75,6 +77,20 @@ def list_posts():
         counts = dict(c.execute("SELECT post_id, COUNT(*) FROM comments GROUP BY post_id").fetchall())
         return [{**dict(r), "tags": tags.get(r["id"], []), "comment_count": counts.get(r["id"], 0)}
                 for r in c.execute("SELECT * FROM posts ORDER BY created_at DESC, id DESC")]
+
+
+def page_posts(tag, limit, offset):
+    """최신순 글 중 한 쪽만 DB에서 읽는다. (조건에 맞는 전체 글 수, 글 목록). tag가 ""이면 모든 글"""
+    where, args = "", ()
+    if tag:
+        where = """WHERE id IN (SELECT pt.post_id FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
+                                WHERE t.name = ? COLLATE NOCASE)"""
+        args = (tag,)
+    with conn() as c:
+        total = c.execute(f"SELECT COUNT(*) FROM posts {where}", args).fetchone()[0]
+        rows = c.execute(f"""SELECT *, (SELECT COUNT(*) FROM comments WHERE post_id = posts.id) AS comment_count
+                             FROM posts {where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?""", (*args, limit, offset))
+        return total, [{**dict(r), "tags": _tags_of(c, r["id"])} for r in rows]
 
 
 def all_posts_full():

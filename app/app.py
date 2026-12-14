@@ -42,9 +42,9 @@ def index():
 
 @app.get("/api/posts")
 def list_posts():
-    tag, page = request.args.get("tag", "").lower(), max(request.args.get("page", 1, type=int), 1)
-    posts = [p for p in db.list_posts() if not tag or tag in (t.lower() for t in p["tags"])]
-    return jsonify({"total": len(posts), "page_size": PAGE_SIZE, "posts": posts[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]})
+    page = min(max(request.args.get("page", 1, type=int), 1), 1_000_000)  # 너무 큰 수는 SQLite가 다루지 못한다
+    total, posts = db.page_posts(request.args.get("tag", ""), PAGE_SIZE, (page - 1) * PAGE_SIZE)
+    return jsonify({"total": total, "page_size": PAGE_SIZE, "posts": posts})
 
 
 @app.get("/api/posts/<int:post_id>")
