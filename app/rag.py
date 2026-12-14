@@ -22,7 +22,7 @@ CHUNK_OVERLAP = 60
 TOP_K = 5
 CHUNKS_PER_POST = 20  # 본문 최대 길이(5000자)의 글도 거의 다 들어가고, 댓글이 아주 많은 글이 context를 다 차지하지는 않게
 EMBED_NOW = 90  # 한 번에 새로 임베딩할 최대 chunk 수 (무료 한도가 분당 100개). 더 많으면 app/embed_posts.py로 나눠서 한다
-RECENT_DAYS = 7  # 벡터 없는 글이 많이 밀려 있어도, 이 기간에 쓰거나 댓글이 달린 글은 검색할 때 바로 임베딩한다
+RECENT_DAYS = 7  # 벡터 없는 글이 많이 밀려 있어도, 이 기간에 쓰거나 고치거나 댓글이 달린 글은 검색할 때 바로 임베딩한다
 # 두 방식은 점수 단위가 달라서 기준도 따로 둔다. min: 미만이면 "근거 부족", possible/high: 중복 글 판정,
 # related: 비슷한 글 추천 (글끼리 비교하면 질문과 비교할 때보다 점수가 전체적으로 높다)
 LIMITS = {"embedding": {"min": 0.66, "possible": 0.72, "high": 0.78, "related": 0.81},
@@ -69,6 +69,12 @@ def embed_new(chunks):
     fresh = {chunk_key(c): v.tobytes() for c, v in zip(chunks, vectors)}
     db.save_embeddings(fresh.items())
     return fresh
+
+
+def forget_vectors(before, after=None):
+    """글이 바뀌거나(after) 지워져서 더는 쓰지 않는 조각의 벡터를 지운다."""
+    gone = set(post_to_chunks(before)) - set(post_to_chunks(after) if after else [])
+    db.delete_embeddings([chunk_key(c) for c in gone])
 
 
 def embed_chunks(chunks, recent):
@@ -119,7 +125,7 @@ class Index:
         self.version = version
         self.chunks = [(p["id"], p["title"], c) for p in posts for c in post_to_chunks(p)]
         since = str(date.today() - timedelta(days=RECENT_DAYS))
-        self.recent = {p["id"] for p in posts if max([p["created_at"], *(c["created_at"] for c in p["comments"])]) >= since}
+        self.recent = {p["id"] for p in posts if max([p["created_at"], p["updated_at"] or "", *(c["created_at"] for c in p["comments"])]) >= since}
         self.vectors = None  # 의미 임베딩과 TF-IDF는 처음 쓸 때 만든다
         self.missing = self.saved = 0  # 벡터가 없는 chunk 수, 읽을 때 DB에 있던 벡터 수
         self._tfidf = None

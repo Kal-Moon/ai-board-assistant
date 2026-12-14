@@ -55,7 +55,7 @@ def validate(schema, args):
 
 def _post_or_404(post_id):
     p = db.get_post(post_id)
-    if not p:
+    if not p or p["hidden"]:  # 숨긴 글은 AI에게 없는 글이다
         raise ToolError("NOT_FOUND", f"게시글 #{post_id}이(가) 없습니다")
     return p
 

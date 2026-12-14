@@ -1,4 +1,4 @@
-// 해시 라우팅 SPA: #/ 목록, #/page/:쪽, #/tag/:이름/:쪽 태그별 목록, #/post/:id 상세, #/new 작성, #/ai AI 도우미
+// 해시 라우팅 SPA: #/ 목록, #/page/:쪽, #/tag/:이름/:쪽 태그별 목록, #/hidden/:쪽 숨긴 글, #/post/:id 상세, #/new 작성, #/edit/:id 수정, #/ai AI 도우미
 const app = document.getElementById("app");
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -18,9 +18,9 @@ function md(text) {
   }).join("");
 }
 
-async function api(path, body) {
-  const res = await fetch(path, body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+async function api(path, body, method = body === undefined ? "GET" : "POST") {
+  const res = await fetch(path, body === undefined ? { method } : {
+    method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || res.statusText);
@@ -42,12 +42,12 @@ function agentResult(r) {
 }
 
 // ---------- 화면 ----------
-async function listView(tag = "", page = 1) {
-  const { total, page_size, posts } = await api(`/api/posts?page=${page}&tag=${encodeURIComponent(tag)}`);
+async function listView(tag = "", page = 1, hidden = false) {
+  const { total, page_size, posts, hidden_total } = await api(`/api/posts?page=${page}&tag=${encodeURIComponent(tag)}${hidden ? "&hidden=1" : ""}`);
   const last = Math.max(Math.ceil(total / page_size), 1);
-  const base = tag ? `#/tag/${encodeURIComponent(tag)}` : "#/page";
-  app.innerHTML = `<h1>${tag ? `태그: ${esc(tag)}` : "게시글 목록"} (${total.toLocaleString()})</h1>
-    ${tag ? `<p><a href="#/">← 전체 글 보기</a></p>` : ""}
+  const base = hidden ? "#/hidden" : tag ? `#/tag/${encodeURIComponent(tag)}` : "#/page";
+  app.innerHTML = `<h1>${hidden ? "숨긴 글" : tag ? `태그: ${esc(tag)}` : "게시글 목록"} (${total.toLocaleString()})</h1>
+    ${tag || hidden ? `<p><a href="#/">← 전체 글 보기</a></p>` : hidden_total ? `<p><a href="#/hidden">숨긴 글 ${hidden_total}개 보기</a></p>` : ""}
     <table><thead><tr><th>제목</th><th>작성자</th><th>태그</th><th>작성일</th></tr></thead><tbody>
     ${posts.map((p) => `<tr>
       <td><a href="#/post/${p.id}">${esc(p.title)}</a> <span class="meta">[${p.comment_count}]</span></td>
@@ -61,10 +61,14 @@ async function postView(id) {
   const p = await api(`/api/posts/${id}`);
   app.innerHTML = `<div class="card">
       <h1>${esc(p.title)}</h1>
-      <div class="meta">#${p.id} · ${esc(p.author)} · ${day(p.created_at)}</div>
+      <div class="meta">#${p.id} · ${esc(p.author)} · ${day(p.created_at)}${p.updated_at ? ` · 수정됨 ${day(p.updated_at)}` : ""}${p.hidden ? " · <strong>숨긴 글 (목록, 검색, AI에 나오지 않음)</strong>" : ""}</div>
       <div>${tags(p.tags)}</div>
       <p class="body">${esc(p.body)}</p>
-      <button id="summarize">AI 요약</button>
+      ${p.hidden ? "" : `<button id="summarize">AI 요약</button>`}
+      <button id="edit" class="secondary">수정</button>
+      <button id="hide" class="secondary">${p.hidden ? "다시 표시" : "숨기기"}</button>
+      <button id="del" class="secondary">삭제</button>
+      <p id="manageErr" class="error" role="alert"></p>
       <div id="summary"></div>
     </div>
     <div id="similar"></div>
@@ -84,7 +88,18 @@ async function postView(id) {
       `<li><a href="#/post/${s.id}">[#${s.id}] ${esc(s.title)}</a> <span class="meta">유사도 ${s.score}</span></li>`).join("")}</ul></div>`;
   }).catch(console.error);  // 부가 기능이라 실패해도 글은 그대로 보여 준다
   const summary = document.getElementById("summary");
-  document.getElementById("summarize").onclick = (e) => busy(e.target, async () => {
+  const manage = (button, fn) => (document.getElementById(button).onclick = (e) => {
+    manageErr.textContent = "";
+    busy(e.target, fn).catch((err) => (manageErr.textContent = err.message));
+  });
+  document.getElementById("edit").onclick = () => (location.hash = `#/edit/${id}`);
+  manage("hide", async () => { await api(`/api/posts/${id}/hidden`, { hidden: !p.hidden }); await postView(id); });
+  manage("del", async () => {
+    if (!confirm(`이 글과 댓글 ${p.comments.length}개를 삭제할까요? 되돌릴 수 없습니다.`)) return;
+    await api(`/api/posts/${id}`, undefined, "DELETE");
+    location.hash = "#/";
+  });
+  if (!p.hidden) document.getElementById("summarize").onclick = (e) => busy(e.target, async () => {
     const out = await api(`/api/posts/${id}/summary`, {});
     summary.innerHTML = out.ok
       ? `<div class="card ai"><div class="answer">${md(out.result.summary)}</div><div class="meta">tool: summarize_thread · ${esc(out.result.mode)}</div></div>`
@@ -101,13 +116,15 @@ async function postView(id) {
   };
 }
 
-function newView() {
-  app.innerHTML = `<h1>게시글 작성</h1>
+async function formView(id) {  // id가 있으면 그 글을 수정한다
+  const old = id ? await api(`/api/posts/${id}`) : { title: "", author: "", tags: [], body: "" };
+  app.innerHTML = `<h1>${id ? `게시글 수정 #${id}` : "게시글 작성"}</h1>
     <form id="pform" class="card">
-      <label for="title">제목</label><input id="title" required maxlength="200">
-      <label for="author">작성자</label><input id="author" required maxlength="50">
-      <label for="tagsInput">태그 (쉼표로 구분)</label><input id="tagsInput" placeholder="운영체제, 스레드">
-      <label for="body">본문</label><textarea id="body" required></textarea>
+      <label for="title">제목</label><input id="title" required maxlength="200" value="${esc(old.title)}">
+      <label for="author">작성자</label><input id="author" required maxlength="50" value="${esc(old.author)}">
+      <label for="tagsInput">태그 (쉼표로 구분)</label><input id="tagsInput" placeholder="운영체제, 스레드" value="${esc(old.tags.join(", "))}">
+      <label for="body">본문</label><textarea id="body" required maxlength="5000">
+${esc(old.body)}</textarea>
       <button type="button" id="check" class="secondary">AI로 점검</button>
       <button>저장</button>
       <p id="perr" class="error"></p>
@@ -122,7 +139,7 @@ function newView() {
   document.getElementById("pform").onsubmit = async (e) => {
     e.preventDefault();
     try {
-      const p = await api("/api/posts", { title: title.value, author: author.value, body: body.value, tags: tagsInput.value.split(",") });
+      const p = await api(`/api/posts${id ? `/${id}` : ""}`, { title: title.value, author: author.value, body: body.value, tags: tagsInput.value.split(",") }, id ? "PUT" : "POST");
       location.hash = `#/post/${p.id}`;
     } catch (err) { perr.textContent = err.message; }
   };
@@ -163,7 +180,9 @@ async function route() {
   document.querySelectorAll("header nav a").forEach((a) => a.setAttribute("aria-current", a.hash === menu ? "page" : "false"));
   try {
     if (page === "post" && id) await postView(Number(id));
-    else if (page === "new") newView();
+    else if (page === "new") await formView();
+    else if (page === "edit" && id) await formView(Number(id));
+    else if (page === "hidden") await listView("", Number(id) || 1, true);
     else if (page === "ai") aiView();
     else if (page === "tag" && id) await listView(decodeURIComponent(id), Number(n) || 1);
     else if (page === "page") await listView("", Number(id) || 1);

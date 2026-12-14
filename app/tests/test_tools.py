@@ -140,6 +140,42 @@ assert db.page_posts("", 3, 2) == (page1["total"], db.list_posts()[2:5])
 assert web.get(f"/api/posts?page={10 ** 30}").get_json()["posts"] == []
 
 
+def searched(query):
+    return [h["post_id"] for h in rag.search_posts(query, 5) if rag.reaches(h)]
+
+
+# 수정, 숨기기, 다시 표시, 삭제가 목록과 검색과 AI 도구에 모두 바로 반영된다
+post = web.post("/api/posts", json={"title": "wibblefrob 소개", "body": "본문", "author": "t", "tags": ["가", "나"]}).get_json()
+url, total = f"/api/posts/{post['id']}", db.page_posts("", 0, 0)[0]
+web.post(url + "/comments", json={"author": "t", "body": "댓글"})
+assert searched("wibblefrob") == [post["id"]]
+edited = web.put(url, json={"title": "quuxzap 소개", "body": "새 본문", "author": "t", "tags": "나, 다"}).get_json()
+assert edited["tags"] == ["나", "다"] and edited["updated_at"] and len(edited["comments"]) == 1
+assert searched("wibblefrob") == [] and searched("quuxzap") == [post["id"]]  # 글 수가 그대로여도 검색이 알아챈다
+assert web.post(url + "/hidden", json={"hidden": True}).get_json()["hidden"] == 1
+assert searched("quuxzap") == [] and db.page_posts("", 0, 0)[0] == total - 1 and post["id"] not in [p["id"] for p in db.list_posts()]
+for tool in ("get_post", "summarize_thread"):
+    assert call(tool, {"post_id": post["id"]})["error"]["code"] == "NOT_FOUND"  # 번호를 알아도 AI는 읽지 못한다
+hidden = web.get("/api/posts?hidden=1").get_json()
+assert [p["id"] for p in hidden["posts"]] == [post["id"]] and hidden["hidden_total"] == 1
+assert web.post(url + "/hidden", json={"hidden": False}).get_json()["hidden"] == 0 and searched("quuxzap") == [post["id"]]
+assert web.delete(url).status_code == 200 and web.get(url).status_code == 404 and searched("quuxzap") == []
+assert call("search_posts", {"tag": "다"})["result"]["count"] == 0
+for res in (web.put(url, json={}), web.delete(url), web.post(url + "/hidden", json={"hidden": True})):
+    assert res.status_code == 404
+assert web.post("/api/posts/1/hidden", json={"hidden": "yes"}).status_code == 400
+assert web.put("/api/posts/1", json={"title": "", "body": "b", "author": "t"}).status_code == 400 and db.get_post(1)["title"].startswith("프로세스")
+
+# 숨기기 기능이 없던 때의 DB도 켤 때 그대로 바뀐다
+with db.conn() as c:
+    c.execute("DROP INDEX posts_by_hidden")
+    c.execute("ALTER TABLE posts DROP COLUMN hidden")
+    c.execute("ALTER TABLE posts DROP COLUMN updated_at")
+db.init()
+db.init()
+assert len(db.list_posts()) == total - 1
+
+
 # Gemini 응답 흉내: 빈 응답, 한도 초과 뒤 차단, 최대 반복
 class FakeModels:
     def __init__(self, reply):
@@ -244,6 +280,21 @@ for i in old[1:]:
     rag.embed_new(rag.post_to_chunks(db.get_post(i)))
 assert all(map(found, old)) and rag.index().missing == 0
 rag.EMBED_NOW = 90
+
+# 글을 고치거나 댓글을 달거나 지우면 안 쓰게 된 벡터도 지워진다. 숨기기만 하면 남아서 다시 표시할 때 바로 쓴다
+n_vectors = db.embedding_count()
+temp = web.post("/api/posts", json={"title": "임시", "body": "본문", "author": "t"}).get_json()["id"]
+rag.search_posts("최단 경로")
+assert db.embedding_count() == n_vectors + 1
+web.put(f"/api/posts/{temp}", json={"title": "임시", "body": "고친 본문", "author": "t"})
+web.post(f"/api/posts/{temp}/comments", json={"author": "t", "body": "댓글"})
+assert db.embedding_count() == n_vectors
+rag.search_posts("최단 경로")
+web.post(f"/api/posts/{temp}/hidden", json={"hidden": True})
+rag.search_posts("최단 경로")
+assert db.embedding_count() == n_vectors + 1
+web.delete(f"/api/posts/{temp}")
+assert db.embedding_count() == n_vectors
 
 llm.embed = real_embed  # 키가 없으니 LLMError -> 새 질문은 TF-IDF로
 assert rag.search_posts("프로세스와 스레드 차이가 뭔가요")[0]["mode"] == "tfidf"

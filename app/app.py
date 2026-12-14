@@ -43,8 +43,9 @@ def index():
 @app.get("/api/posts")
 def list_posts():
     page = min(max(request.args.get("page", 1, type=int), 1), 1_000_000)  # 너무 큰 수는 SQLite가 다루지 못한다
-    total, posts = db.page_posts(request.args.get("tag", ""), PAGE_SIZE, (page - 1) * PAGE_SIZE)
-    return jsonify({"total": total, "page_size": PAGE_SIZE, "posts": posts})
+    total, posts = db.page_posts(request.args.get("tag", ""), PAGE_SIZE, (page - 1) * PAGE_SIZE,
+                                 hidden=request.args.get("hidden") == "1")
+    return jsonify({"total": total, "page_size": PAGE_SIZE, "posts": posts, "hidden_total": db.page_posts("", 0, 0, hidden=True)[0]})
 
 
 @app.get("/api/posts/<int:post_id>")
@@ -58,25 +59,64 @@ def similar_posts(post_id):
     return jsonify(rag.similar_posts(post_id)) if db.get_post(post_id) else bad("게시글이 없습니다", 404)
 
 
-@app.post("/api/posts")
-def create_post():
+def post_input():
+    """작성과 수정이 함께 쓰는 입력 검사. db 함수에 넘길 (title, body, author, tags)"""
     d = body_json()
     tags = d.get("tags", [])
     if isinstance(tags, str):
         tags = tags.split(",")
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
         raise ValueError("tags: 문자열 배열이 필요합니다")
-    pid = db.create_post(text(d, "title", limit=200), text(d, "body"), text(d, "author", limit=50), tags)
-    return jsonify(db.get_post(pid)), 201
+    return text(d, "title", limit=200), text(d, "body"), text(d, "author", limit=50), tags
+
+
+@app.post("/api/posts")
+def create_post():
+    return jsonify(db.get_post(db.create_post(*post_input()))), 201
+
+
+@app.put("/api/posts/<int:post_id>")
+def update_post(post_id):
+    before = db.get_post(post_id)
+    if not before:
+        return bad("게시글이 없습니다", 404)
+    db.update_post(post_id, *post_input())
+    after = db.get_post(post_id)
+    rag.forget_vectors(before, after)
+    return jsonify(after)
+
+
+@app.delete("/api/posts/<int:post_id>")
+def delete_post(post_id):
+    before = db.get_post(post_id)
+    if not before:
+        return bad("게시글이 없습니다", 404)
+    db.delete_post(post_id)
+    rag.forget_vectors(before)
+    return jsonify({"deleted": post_id})
+
+
+@app.post("/api/posts/<int:post_id>/hidden")
+def hide_post(post_id):
+    hidden = body_json().get("hidden")
+    if not isinstance(hidden, bool):
+        raise ValueError("hidden: true 또는 false가 필요합니다")
+    if not db.get_post(post_id):
+        return bad("게시글이 없습니다", 404)
+    db.set_hidden(post_id, hidden)
+    return jsonify(db.get_post(post_id))
 
 
 @app.post("/api/posts/<int:post_id>/comments")
 def add_comment(post_id):
-    if not db.get_post(post_id):
+    before = db.get_post(post_id)
+    if not before:
         return bad("게시글이 없습니다", 404)
     d = body_json()
     db.add_comment(post_id, text(d, "author", limit=50), text(d, "body", limit=2000))
-    return jsonify(db.get_post(post_id)), 201
+    after = db.get_post(post_id)
+    rag.forget_vectors(before, after)
+    return jsonify(after), 201
 
 
 @app.post("/api/posts/<int:post_id>/summary")

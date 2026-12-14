@@ -11,7 +11,8 @@ DB_PATH = os.environ.get("BOARD_DB", os.path.join(os.path.dirname(__file__), "bo
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS posts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  title TEXT NOT NULL, body TEXT NOT NULL, author TEXT NOT NULL, created_at TEXT NOT NULL);
+  title TEXT NOT NULL, body TEXT NOT NULL, author TEXT NOT NULL, created_at TEXT NOT NULL,
+  hidden INTEGER NOT NULL DEFAULT 0, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS comments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   post_id INTEGER NOT NULL REFERENCES posts(id),
@@ -27,7 +28,6 @@ CREATE TABLE IF NOT EXISTS agent_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, request TEXT, intent TEXT, steps TEXT, answer TEXT,
   tools_used TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS embeddings (key TEXT PRIMARY KEY, vector BLOB NOT NULL);
-CREATE INDEX IF NOT EXISTS posts_newest ON posts (created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS comments_by_post ON comments (post_id);
 """
 
@@ -53,6 +53,12 @@ def conn():
 def init():
     with conn() as c:
         c.executescript(SCHEMA)
+        have = {r["name"] for r in c.execute("PRAGMA table_info(posts)")}
+        for name, kind in (("hidden", "INTEGER NOT NULL DEFAULT 0"), ("updated_at", "TEXT")):  # 전에 만든 DB에는 없는 열
+            if name not in have:
+                c.execute(f"ALTER TABLE posts ADD COLUMN {name} {kind}")
+        c.execute("DROP INDEX IF EXISTS posts_newest")
+        c.execute("CREATE INDEX IF NOT EXISTS posts_by_hidden ON posts (hidden, created_at DESC, id DESC)")
 
 
 # ---------- 게시글 ----------
@@ -72,20 +78,21 @@ def _all_tags(c):
 
 
 def list_posts():
+    """숨기지 않은 모든 글 (최신순)."""
     with conn() as c:
         tags = _all_tags(c)
         counts = dict(c.execute("SELECT post_id, COUNT(*) FROM comments GROUP BY post_id").fetchall())
         return [{**dict(r), "tags": tags.get(r["id"], []), "comment_count": counts.get(r["id"], 0)}
-                for r in c.execute("SELECT * FROM posts ORDER BY created_at DESC, id DESC")]
+                for r in c.execute("SELECT * FROM posts WHERE hidden = 0 ORDER BY created_at DESC, id DESC")]
 
 
-def page_posts(tag, limit, offset):
-    """최신순 글 중 한 쪽만 DB에서 읽는다. (조건에 맞는 전체 글 수, 글 목록). tag가 ""이면 모든 글"""
-    where, args = "", ()
+def page_posts(tag, limit, offset, hidden=False):
+    """최신순 글 중 한 쪽만 DB에서 읽는다. (조건에 맞는 전체 글 수, 글 목록). tag가 ""이면 모든 글, hidden이면 숨긴 글만"""
+    where, args = "WHERE hidden = ?", (int(hidden),)
     if tag:
-        where = """WHERE id IN (SELECT pt.post_id FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
+        where += """ AND id IN (SELECT pt.post_id FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
                                 WHERE t.name = ? COLLATE NOCASE)"""
-        args = (tag,)
+        args += (tag,)
     with conn() as c:
         total = c.execute(f"SELECT COUNT(*) FROM posts {where}", args).fetchone()[0]
         rows = c.execute(f"""SELECT *, (SELECT COUNT(*) FROM comments WHERE post_id = posts.id) AS comment_count
@@ -94,13 +101,14 @@ def page_posts(tag, limit, offset):
 
 
 def all_posts_full():
+    """검색 인덱스에 넣을 글. 숨긴 글은 빠진다."""
     with conn() as c:
         tags, comments = _all_tags(c), defaultdict(list)
         for r in c.execute("SELECT post_id, id, author, body, created_at FROM comments ORDER BY created_at, id"):
             comment = dict(r)
             comments[comment.pop("post_id")].append(comment)
         return [{**dict(r), "tags": tags.get(r["id"], []), "comments": comments.get(r["id"], [])}
-                for r in c.execute("SELECT * FROM posts ORDER BY id")]
+                for r in c.execute("SELECT * FROM posts WHERE hidden = 0 ORDER BY id")]
 
 
 def get_post(post_id):
@@ -117,12 +125,43 @@ def create_post(title, body, author, tags, created_at=None):
     with conn() as c:
         cur = c.execute("INSERT INTO posts (title, body, author, created_at) VALUES (?, ?, ?, ?)",
                         (title, body, author, created_at or now()))
-        pid = cur.lastrowid
-        for name in dict.fromkeys(t.strip() for t in tags if t.strip()):
-            c.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (name,))
-            tid = c.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()[0]
-            c.execute("INSERT OR IGNORE INTO post_tags VALUES (?, ?)", (pid, tid))
-        return pid
+        _set_tags(c, cur.lastrowid, tags)
+        return cur.lastrowid
+
+
+def _set_tags(c, post_id, tags):
+    c.execute("DELETE FROM post_tags WHERE post_id = ?", (post_id,))
+    for name in dict.fromkeys(t.strip() for t in tags if t.strip()):
+        c.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (name,))
+        c.execute("INSERT OR IGNORE INTO post_tags SELECT ?, id FROM tags WHERE name = ?", (post_id, name))
+
+
+def _changed(c):
+    """글 수가 그대로인 변경(수정, 숨기기)도 content_version()이 달라지게 DB에 있는 숫자를 하나 올린다."""
+    c.execute(f"PRAGMA user_version = {c.execute('PRAGMA user_version').fetchone()[0] + 1}")
+
+
+def update_post(post_id, title, body, author, tags):
+    with conn() as c:
+        c.execute("UPDATE posts SET title = ?, body = ?, author = ?, updated_at = ? WHERE id = ?",
+                  (title, body, author, now(), post_id))
+        _set_tags(c, post_id, tags)
+        _changed(c)
+
+
+def set_hidden(post_id, hidden):
+    with conn() as c:
+        c.execute("UPDATE posts SET hidden = ? WHERE id = ?", (int(hidden), post_id))
+        _changed(c)
+
+
+def delete_post(post_id):
+    """글과 그 댓글, 태그 연결을 함께 지운다. 되돌릴 수 없다."""
+    with conn() as c:
+        c.execute("DELETE FROM comments WHERE post_id = ?", (post_id,))
+        c.execute("DELETE FROM post_tags WHERE post_id = ?", (post_id,))
+        c.execute("DELETE FROM posts WHERE id = ?", (post_id,))
+        _changed(c)
 
 
 def add_comment(post_id, author, body, created_at=None):
@@ -133,14 +172,14 @@ def add_comment(post_id, author, body, created_at=None):
 
 
 def content_version():
-    """글이나 댓글이 늘거나 줄면 달라지는 값. 다른 프로세스가 바꾼 것도 검색 인덱스가 알아채게 한다."""
+    """글이나 댓글이 늘거나 바뀌면 달라지는 값. 다른 프로세스가 바꾼 것도 검색 인덱스가 알아채게 한다."""
     with conn() as c:
         return tuple(c.execute("""SELECT (SELECT COUNT(*) FROM posts), (SELECT MAX(id) FROM posts),
-                                         (SELECT COUNT(*) FROM comments), (SELECT MAX(id) FROM comments)""").fetchone())
+                                         (SELECT COUNT(*) FROM comments), (SELECT MAX(id) FROM comments)""").fetchone()
+                     ) + (c.execute("PRAGMA user_version").fetchone()[0],)
 
 
 # ---------- 임베딩 캐시 ----------
-# shortcut: 글이 바뀌어 안 쓰게 된 벡터를 지우지 않음, 글 수정 기능이 생기면 정리 필요
 def get_embeddings():
     with conn() as c:
         return {r["key"]: r["vector"] for r in c.execute("SELECT key, vector FROM embeddings")}
@@ -154,6 +193,11 @@ def embedding_keys():
 def embedding_count():
     with conn() as c:
         return c.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
+
+
+def delete_embeddings(keys):
+    with conn() as c:
+        c.executemany("DELETE FROM embeddings WHERE key = ?", [(k,) for k in keys])
 
 
 def save_embeddings(items):

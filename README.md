@@ -60,7 +60,9 @@ python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 
 |---|---|---|
 | 게시글 목록 | `#/` | 제목, 댓글 수, 작성자, 태그, 작성일 |
 | 태그별 목록 | `#/tag/:이름` | 목록이나 상세에서 태그를 누르면 같은 태그의 글만 표시 (대소문자 구분 없음) |
-| 게시글 상세 | `#/post/:id` | 본문, 태그, 댓글 + 댓글 작성, **AI 요약** 버튼 (`summarize_thread`), **비슷한 글** 최대 3개 |
+| 게시글 상세 | `#/post/:id` | 본문, 태그, 댓글 + 댓글 작성, **수정 · 숨기기(다시 표시) · 삭제**, **AI 요약** 버튼 (`summarize_thread`), **비슷한 글** 최대 3개 |
+| 숨긴 글 | `#/hidden` | 숨긴 글만 표시 (숨긴 글이 있으면 목록 위에 링크) |
+| 게시글 수정 | `#/edit/:id` | 작성 화면과 같은 칸에 원래 내용을 채워 수정 |
 | 게시글 작성 | `#/new` | 제목, 작성자, 태그, 본문 입력 → 저장, **AI로 점검** 버튼 (Agent) |
 | AI 도우미 | `#/ai` | 질문 입력, **RAG 질문**(답변 + 참고 게시글 + 유사도 + LLM에 넘긴 청크를 펼쳐 보는 **근거 보기**) / **Agent 실행**(답변 + 사용 tool + 실행 단계) |
 
@@ -68,10 +70,13 @@ python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 
 
 | Method | Path | 역할 |
 |---|---|---|
-| GET | `/api/posts?page=&tag=` | 게시글 목록 한 쪽(50개) `{total, page_size, posts}` |
+| GET | `/api/posts?page=&tag=&hidden=` | 게시글 목록 한 쪽(50개) `{total, page_size, posts, hidden_total}`. `hidden=1`이면 숨긴 글만 |
 | GET | `/api/posts/<id>` | 게시글 상세 (댓글 포함) |
 | GET | `/api/posts/<id>/similar` | 비슷한 글 최대 3개 `[{id, title, score, mode}]` |
 | POST | `/api/posts` | 게시글 작성 `{title, body, author, tags}` |
+| PUT | `/api/posts/<id>` | 게시글 수정 (작성과 같은 입력) |
+| DELETE | `/api/posts/<id>` | 게시글과 댓글 삭제. 되돌릴 수 없음 |
+| POST | `/api/posts/<id>/hidden` | `{hidden: true}` 숨기기, `{hidden: false}` 다시 표시 |
 | POST | `/api/posts/<id>/comments` | 댓글 작성 `{author, body}` |
 | POST | `/api/posts/<id>/summary` | AI 요약 (`summarize_thread` tool) |
 | POST | `/api/rag/ask` | `{question}` → `{answer, sources[{id,title,score,chunks}], insufficient}` |
@@ -112,6 +117,7 @@ Seed 33개 (`data/seed_posts.json`, `python app/seed.py`로 적재) — 운영�
 - **로컬 TF-IDF로 대체**: 키가 없거나 한도 초과, 연결 실패면 직접 만든 TF-IDF로 검색해 앱이 멈추지 않습니다. 한국어는 조사 때문에 단어가 잘 안 맞아서 **한글 글자 2-gram + 영문/숫자 단어**를 토큰으로 쓰고, "방법/궁금/나요" 같은 질문 상투어는 불용어로 뺐습니다.
 - **임베딩 캐시**: chunk 벡터를 `embeddings` 테이블에 저장해, 글이나 댓글이 추가돼도 새로 생긴 chunk만 API로 보냅니다.
 - **근거 부족 처리**: 유사도가 기준 미만이면 LLM을 부르지 않고 "근거가 부족합니다"로 답합니다 (예: "쿠버네티스 배포 방법"). 두 방식은 점수 단위가 달라서 기준을 따로 둡니다(`LIMITS`). 프롬프트에도 "context에 없으면 지어내지 말 것"을 넣었습니다. LLM이 글을 읽고 근거가 부족하다고 하면 참고 글도 보여 주지 않습니다.
+- **글이 바뀌었을 때**: 수정, 숨기기, 삭제하면 다음 검색에서 인덱스를 새로 만들고, 쓰지 않게 된 벡터는 지웁니다. 숨긴 글은 목록과 검색에서 빠지고, 번호를 알아도 AI 도구로 읽을 수 없습니다. 수정과 삭제는 화면에서만 할 수 있고 AI 도구로는 만들지 않았습니다.
 - **출처 검사**: LLM에 주지 않은 글 번호를 출처로 적으면 "(출처 확인 안 됨)"으로 바꿉니다. 준 글을 엉뚱한 문장에 붙인 것까지는 잡지 못합니다.
 - **구분 태그 보호**: 글 속에 `</context>`나 `<post>`가 있으면 힘을 잃게 바꿔 LLM에 넘깁니다.
 
@@ -272,4 +278,4 @@ Agent 실행 결과 (Gemini `gemini-3.5-flash-lite`, tool 호출 순서: `detect
 - 기준 점수(`LIMITS`)는 seed 데이터와 따로 만든 질문(실제 사용자 질문이 아님)으로만 정했습니다
 - 무료 등급 하루 한도 때문에 시연 중 많이 쓰면 fallback으로 바뀔 수 있습니다. → 유료 키 또는 응답 캐시
 - 게시글 속에 숨긴 명령(프롬프트 인젝션)은 모든 LLM 호출에 붙는 규칙(`llm.GUARD`)으로 줄이지만 **완전히 막지는 못합니다**. 글을 바꾸거나 지우는 tool이 없어 게시글은 안전하고, 답변 내용만 영향을 받을 수 있습니다
-- 로그인 없음, 작성자는 자유 문자열
+- 로그인 없음, 작성자는 자유 문자열. 그래서 **누구나 모든 글을 수정, 숨기기, 삭제할 수 있습니다.** 공개 서비스로 쓰려면 로그인과 작성자 확인이 먼저 필요합니다
