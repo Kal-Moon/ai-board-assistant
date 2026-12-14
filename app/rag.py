@@ -279,8 +279,10 @@ def ask(question, k=TOP_K):
         answer = llm.ask(SYSTEM, f"<context>\n{context}\n</context>\n\n오늘 날짜: {date.today()}\n질문: {question}")
         answer, cited = check_citations(answer, {h["post_id"] for h in relevant})
         mode = "llm"
-        if not cited and "근거가 부족합니다" in answer:  # 점수는 넘었지만 LLM이 읽어 보니 답이 없는 경우
-            return {"answer": answer, "sources": [], "insufficient": True, "mode": mode, "top_score": hits[0]["score"]}
+        # 점수는 넘었지만 LLM이 읽어 보니 답이 없는 경우. 부족하다는 말에 읽어 본 글 번호만 붙이기도 한다
+        bare = re.sub(r"\s*\[#\d+\]", "", answer).strip()
+        if bare.rstrip(".") == "게시판에 관련 근거가 부족합니다" or (not cited and "근거가 부족합니다" in answer):
+            return {"answer": bare, "sources": [], "insufficient": True, "mode": mode, "top_score": hits[0]["score"]}
     except llm.LLMError as e:
         answer = ("(LLM 호출 실패: " + str(e)[:120] + ")\n검색된 관련 게시글:\n" +
                   "\n".join(f"- [#{h['post_id']}] {h['title']}" for h in relevant))

@@ -50,6 +50,8 @@ assert '<post id="1" author="student01" date="2026-11-20">' in prompt  # 누가 
 # LLM이 근거가 없다고 하면 참고 글을 보여 주지 않는다. 일부만 부족하면(출처 있음) 그대로 보여 준다
 res, _ = rag_ask("프로세스와 스레드 차이", "게시판에 관련 근거가 부족합니다.")
 assert res["insufficient"] and res["sources"] == []
+res, _ = rag_ask("프로세스와 스레드 차이", "게시판에 관련 근거가 부족합니다 [#1] [#2].")  # 읽어 본 글 번호만 붙인 경우
+assert res["insufficient"] and res["sources"] == [] and res["answer"] == "게시판에 관련 근거가 부족합니다."
 res, _ = rag_ask("프로세스와 스레드 차이", "메모리가 다릅니다 [#1]. 나머지는 근거가 부족합니다.")
 assert not res["insufficient"] and res["sources"]
 
