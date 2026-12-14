@@ -1,8 +1,8 @@
-// 해시 라우팅 SPA: #/ 목록, #/post/:id 상세, #/new 작성, #/ai AI 도우미
+// 해시 라우팅 SPA: #/ 목록, #/tag/:이름 태그별 목록, #/post/:id 상세, #/new 작성, #/ai AI 도우미
 const app = document.getElementById("app");
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const tags = (ts) => ts.map((t) => `<span class="tag">${esc(t)}</span>`).join("");
+const tags = (ts) => ts.map((t) => `<a class="tag" href="#/tag/${encodeURIComponent(t)}">${esc(t)}</a>`).join("");
 const day = (s) => s.replace("T", " ").slice(0, 16);
 
 // 최소 마크다운: 이스케이프 후 제목/굵게/목록/[#id] 링크만 변환
@@ -42,9 +42,11 @@ function agentResult(r) {
 }
 
 // ---------- 화면 ----------
-async function listView() {
-  const posts = await api("/api/posts");
-  app.innerHTML = `<h1>게시글 목록 (${posts.length})</h1>
+async function listView(tag) {
+  const all = await api("/api/posts");
+  const posts = tag ? all.filter((p) => p.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) : all;
+  app.innerHTML = `<h1>${tag ? `태그: ${esc(tag)}` : "게시글 목록"} (${posts.length})</h1>
+    ${tag ? `<p><a href="#/">← 전체 글 보기</a></p>` : ""}
     <table><thead><tr><th>제목</th><th>작성자</th><th>태그</th><th>작성일</th></tr></thead><tbody>
     ${posts.map((p) => `<tr>
       <td><a href="#/post/${p.id}">${esc(p.title)}</a> <span class="meta">[${p.comment_count}]</span></td>
@@ -153,10 +155,13 @@ function aiView() {
 
 async function route() {
   const [, page, id] = location.hash.split("/");
+  const menu = page === "new" || page === "ai" ? `#/${page}` : "#/";  // 글 상세는 목록에 속한다
+  document.querySelectorAll("header nav a").forEach((a) => a.setAttribute("aria-current", a.hash === menu ? "page" : "false"));
   try {
     if (page === "post" && id) await postView(Number(id));
     else if (page === "new") newView();
     else if (page === "ai") aiView();
+    else if (page === "tag" && id) await listView(decodeURIComponent(id));
     else await listView();
   } catch (err) {
     app.innerHTML = `<p class="error">${esc(err.message)}</p>`;

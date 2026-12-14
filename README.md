@@ -21,7 +21,7 @@ ai-board-assistant/
 | DB | SQLite (`posts`, `comments`, `tags`, `post_tags`, `tool_logs`, `agent_logs`, `embeddings`) |
 | LLM | Google Gemini (`google-genai` SDK, 기본 모델 `gemini-3.5-flash-lite`, 무료 등급) |
 | Embedding / Vector | **Gemini 의미 임베딩** (`gemini-embedding-001`) + numpy 코사인 유사도. 쓸 수 없으면 **로컬 TF-IDF** (한글 2-gram + 단어) |
-| MCP | `mcp` Python SDK 2.x `MCPServer` (stdio) |
+| MCP | `mcp` Python SDK 2.x 저수준 `Server` (stdio) |
 
 ## 3. 실행 방법과 환경 변수
 
@@ -57,6 +57,7 @@ python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 
 | 화면 | 주소 | 기능 |
 |---|---|---|
 | 게시글 목록 | `#/` | 제목, 댓글 수, 작성자, 태그, 작성일 |
+| 태그별 목록 | `#/tag/:이름` | 목록이나 상세에서 태그를 누르면 같은 태그의 글만 표시 (대소문자 구분 없음) |
 | 게시글 상세 | `#/post/:id` | 본문, 태그, 댓글 + 댓글 작성, **AI 요약** 버튼 (`summarize_thread`), **비슷한 글** 최대 3개 |
 | 게시글 작성 | `#/new` | 제목, 작성자, 태그, 본문 입력 → 저장, **AI로 점검** 버튼 (Agent) |
 | AI 도우미 | `#/ai` | 질문 입력, **RAG 질문**(답변 + 참고 게시글 + 유사도) / **Agent 실행**(답변 + 사용 tool + 실행 단계) |
@@ -142,13 +143,15 @@ Seed 33개 (`data/seed_posts.json`, `python app/seed.py`로 적재) — 운영�
 - **오류 응답**: `{"ok": false, "error": {"code": "INVALID_INPUT | NOT_FOUND | UNKNOWN_TOOL | INTERNAL_ERROR", "message": "..."}}`
 - **호출 로그**: `tool_logs` 테이블(tool, 입력, 성공 여부, 출력, ms, 시각) + stderr 한 줄 (stdout은 MCP stdio 통신에 쓰이므로)
 
-같은 함수를 MCP 서버(`mcp_server.py`, 외부 클라이언트용)와 Agent(Gemini 함수 호출)가 함께 씁니다. `app/tests/mcp_client.py`는 실제 MCP 클라이언트로 서버를 띄워 확인합니다:
+같은 함수와 설명(`TOOLS`)을 MCP 서버(`mcp_server.py`, 외부 클라이언트용)와 Agent(Gemini 함수 호출)가 함께 씁니다. `app/tests/mcp_client.py`는 실제 MCP 클라이언트로 서버를 띄워 확인합니다:
 
 ```
 tools: ['search_posts', 'get_post', 'summarize_thread', 'suggest_tags', 'detect_duplicate']
 > get_post {'post_id': 9999}
 {"ok": false, "error": {"code": "NOT_FOUND", "message": "게시글 #9999이(가) 없습니다"}}
 ```
+
+**외부 AI 앱에 연결하기**: 리포 루트의 `.mcp.json`에 서버 설정이 있습니다. Claude Code로 이 폴더를 열고 `board-helper` 사용을 허용하면, "게시판에서 문맥 교환 글 찾아 줘"처럼 요청할 수 있습니다. 이때 게시글 내용이 그 AI 앱으로도 전송됩니다.
 
 ## 9. Agent 처리 흐름 (`app/agent.py`)
 
