@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "board-helper": {
+      "command": "python",
+      "args": ["app/mcp_server.py"]
+    }
+  }
+}

@@ -49,7 +49,7 @@ def validate(schema, args):
                     raise ValueError
             except ValueError:
                 raise ToolError("INVALID_INPUT", f"{key}는 YYYY-MM-DD 형식이어야 합니다")
-        if spec["type"] == "string" and len(val) > spec.get("maxLength", 5000):
+        if spec["type"] == "string" and len(val) > spec["maxLength"]:
             raise ToolError("INVALID_INPUT", f"{key}가 너무 깁니다")
 
 
@@ -141,7 +141,7 @@ def detect_duplicate(title, body=""):
 
 
 def _s(desc, **kw):
-    return {"type": "string", "description": desc, **kw}
+    return {"type": "string", "description": desc, "maxLength": 5000, **kw}
 
 
 TOOLS = {
@@ -153,13 +153,15 @@ TOOLS = {
             "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "최대 개수 (기본 5)"}},
         "required": []}),
     "get_post": (get_post, "게시글 ID로 본문, 태그, 댓글 전체를 조회한다.", {
-        "type": "object", "properties": {"post_id": {"type": "integer", "minimum": 1}}, "required": ["post_id"]}),
-    "summarize_thread": (summarize_thread, "게시글과 댓글 흐름을 요약하고 분위기(논쟁 여부)를 판단한다.", {
-        "type": "object", "properties": {"post_id": {"type": "integer", "minimum": 1}}, "required": ["post_id"]}),
+        "type": "object", "properties": {"post_id": {"type": "integer", "minimum": 1, "description": "게시글 번호"}}, "required": ["post_id"]}),
+    "summarize_thread": (summarize_thread, "게시글과 댓글 흐름을 요약하고 분위기(논쟁 여부)를 판단한다. "
+                         "글 전체를 그대로 읽으려면 get_post를 쓴다.", {
+        "type": "object", "properties": {"post_id": {"type": "integer", "minimum": 1, "description": "게시글 번호"}}, "required": ["post_id"]}),
     "suggest_tags": (suggest_tags, "제목과 본문을 보고 기존 게시판 태그 중에서 추천한다.", {
         "type": "object", "properties": {"title": _s("제목", maxLength=200), "body": _s("본문")},
         "required": ["title"]}),
-    "detect_duplicate": (detect_duplicate, "새 글 초안과 유사한 기존 게시글을 찾아 중복 가능성(high/possible/low)을 판단한다.", {
+    "detect_duplicate": (detect_duplicate, "새 글 초안과 유사한 기존 게시글을 찾아 중복 가능성(high/possible/low)을 판단한다. "
+                         "similar_posts의 id를 get_post로 읽으면 이미 답이 있는지 확인할 수 있다.", {
         "type": "object", "properties": {"title": _s("제목 또는 질문", maxLength=500), "body": _s("본문")},
         "required": ["title"]}),
 }
