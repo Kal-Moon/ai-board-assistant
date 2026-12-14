@@ -60,7 +60,7 @@ python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 
 | 태그별 목록 | `#/tag/:이름` | 목록이나 상세에서 태그를 누르면 같은 태그의 글만 표시 (대소문자 구분 없음) |
 | 게시글 상세 | `#/post/:id` | 본문, 태그, 댓글 + 댓글 작성, **AI 요약** 버튼 (`summarize_thread`), **비슷한 글** 최대 3개 |
 | 게시글 작성 | `#/new` | 제목, 작성자, 태그, 본문 입력 → 저장, **AI로 점검** 버튼 (Agent) |
-| AI 도우미 | `#/ai` | 질문 입력, **RAG 질문**(답변 + 참고 게시글 + 유사도) / **Agent 실행**(답변 + 사용 tool + 실행 단계) |
+| AI 도우미 | `#/ai` | 질문 입력, **RAG 질문**(답변 + 참고 게시글 + 유사도 + LLM에 넘긴 청크를 펼쳐 보는 **근거 보기**) / **Agent 실행**(답변 + 사용 tool + 실행 단계) |
 
 ## 5. API 목록
 
@@ -72,7 +72,7 @@ python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 
 | POST | `/api/posts` | 게시글 작성 `{title, body, author, tags}` |
 | POST | `/api/posts/<id>/comments` | 댓글 작성 `{author, body}` |
 | POST | `/api/posts/<id>/summary` | AI 요약 (`summarize_thread` tool) |
-| POST | `/api/rag/ask` | `{question}` → `{answer, sources[{id,title,score}], insufficient}` |
+| POST | `/api/rag/ask` | `{question}` → `{answer, sources[{id,title,score,chunks}], insufficient}` |
 | POST | `/api/agent/run` | `{request, draft?: {title, body}, post_id?}` → `{intent, answer, tools_used, failures, steps, log_id}` |
 | GET | `/api/logs/tool`, `/api/logs/agent` | 최근 tool 호출 로그 / Agent 실행 로그 |
 

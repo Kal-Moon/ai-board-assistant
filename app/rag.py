@@ -196,7 +196,7 @@ SYSTEM = """너는 개발 학습 게시판의 AI 도우미다.
 def ask(question, k=TOP_K):
     hits = search_posts(question, k)
     relevant = [h for h in hits if reaches(h)]
-    sources = [{"id": h["post_id"], "title": h["title"], "score": h["score"]} for h in relevant]
+    sources = [{"id": h["post_id"], "title": h["title"], "score": h["score"], "chunks": h["chunks"]} for h in relevant]
     if not relevant:
         return {"answer": "게시판에 이 질문과 관련된 근거가 부족합니다. 새 글로 질문해 보세요.",
                 "sources": [], "insufficient": True,

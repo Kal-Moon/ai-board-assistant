@@ -25,6 +25,11 @@ call = mcp_tools.call_tool
 assert len(rag.chunk_text("가" * 700)) == 3
 assert rag.search_posts("프로세스와 스레드 차이")[0]["post_id"] == 1
 assert rag.ask("김치찌개 맛있게 끓이는 법")["insufficient"] is True
+real_ask, sent = llm.ask, []
+llm.ask = lambda system, prompt, *a: sent.append(prompt) or "답변"
+shown = rag.ask("프로세스와 스레드 차이")["sources"]
+llm.ask = real_ask
+assert shown and all(c in sent[0] for s in shown for c in s["chunks"])  # 화면의 근거 = LLM이 읽은 글
 
 # tool 성공
 assert call("get_post", {"post_id": 1})["result"]["title"].startswith("프로세스")

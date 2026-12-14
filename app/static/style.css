@@ -54,6 +54,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .answer p { margin: 6px 0; }
 .sources { margin: 0; padding-left: 1.2em; }
 .sources li { margin: 6px 0; }
+.sources details { margin-top: 2px; }
+.sources pre { font-family: inherit; }
 details { margin-top: 14px; font-size: .85rem; }
 summary { cursor: pointer; }
 pre { white-space: pre-wrap; background: var(--card); padding: 14px; border-radius: 14px; max-height: 320px; overflow: auto; }

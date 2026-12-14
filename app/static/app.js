@@ -145,7 +145,8 @@ function aiView() {
     const r = await api("/api/rag/ask", { question: q.value });
     result.innerHTML = `<div class="card ai"><div class="answer">${md(r.answer)}</div>
       <h3>참고 게시글</h3>
-      <ul class="sources">${r.sources.map((s) => `<li><a href="#/post/${s.id}">[#${s.id}] ${esc(s.title)}</a> <span class="meta">유사도 ${s.score}</span></li>`).join("") || "<li>없음 (근거 부족)</li>"}</ul></div>`;
+      <ul class="sources">${r.sources.map((s) => `<li><a href="#/post/${s.id}">[#${s.id}] ${esc(s.title)}</a> <span class="meta">유사도 ${s.score}</span>
+        <details><summary>근거 보기 (청크 ${s.chunks.length}개)</summary>${s.chunks.map((c) => `<pre>${esc(c)}</pre>`).join("")}</details></li>`).join("") || "<li>없음 (근거 부족)</li>"}</ul></div>`;
   });
   document.getElementById("run").onclick = guard(async () => {
     qerr.textContent = "";
