@@ -1,4 +1,4 @@
-// 해시 라우팅 SPA: #/ 목록, #/tag/:이름 태그별 목록, #/post/:id 상세, #/new 작성, #/ai AI 도우미
+// 해시 라우팅 SPA: #/ 목록, #/page/:쪽, #/tag/:이름/:쪽 태그별 목록, #/post/:id 상세, #/new 작성, #/ai AI 도우미
 const app = document.getElementById("app");
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -42,16 +42,19 @@ function agentResult(r) {
 }
 
 // ---------- 화면 ----------
-async function listView(tag) {
-  const all = await api("/api/posts");
-  const posts = tag ? all.filter((p) => p.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) : all;
-  app.innerHTML = `<h1>${tag ? `태그: ${esc(tag)}` : "게시글 목록"} (${posts.length})</h1>
+async function listView(tag = "", page = 1) {
+  const { total, page_size, posts } = await api(`/api/posts?page=${page}&tag=${encodeURIComponent(tag)}`);
+  const last = Math.max(Math.ceil(total / page_size), 1);
+  const base = tag ? `#/tag/${encodeURIComponent(tag)}` : "#/page";
+  app.innerHTML = `<h1>${tag ? `태그: ${esc(tag)}` : "게시글 목록"} (${total.toLocaleString()})</h1>
     ${tag ? `<p><a href="#/">← 전체 글 보기</a></p>` : ""}
     <table><thead><tr><th>제목</th><th>작성자</th><th>태그</th><th>작성일</th></tr></thead><tbody>
     ${posts.map((p) => `<tr>
       <td><a href="#/post/${p.id}">${esc(p.title)}</a> <span class="meta">[${p.comment_count}]</span></td>
       <td>${esc(p.author)}</td><td>${tags(p.tags)}</td><td class="meta">${day(p.created_at)}</td></tr>`).join("")}
-    </tbody></table>`;
+    </tbody></table>
+    ${last > 1 ? `<nav aria-label="쪽 이동"><p>${page > 1 ? `<a href="${base}/${page - 1}">← 이전</a> ` : ""}${page} / ${last.toLocaleString()}쪽${page < last ? ` <a href="${base}/${page + 1}">다음 →</a>` : ""}</p></nav>` : ""}`;
+  scrollTo(0, 0);
 }
 
 async function postView(id) {
@@ -155,14 +158,15 @@ function aiView() {
 }
 
 async function route() {
-  const [, page, id] = location.hash.split("/");
+  const [, page, id, n] = location.hash.split("/");
   const menu = page === "new" || page === "ai" ? `#/${page}` : "#/";  // 글 상세는 목록에 속한다
   document.querySelectorAll("header nav a").forEach((a) => a.setAttribute("aria-current", a.hash === menu ? "page" : "false"));
   try {
     if (page === "post" && id) await postView(Number(id));
     else if (page === "new") newView();
     else if (page === "ai") aiView();
-    else if (page === "tag" && id) await listView(decodeURIComponent(id));
+    else if (page === "tag" && id) await listView(decodeURIComponent(id), Number(n) || 1);
+    else if (page === "page") await listView("", Number(id) || 1);
     else await listView();
   } catch (err) {
     app.innerHTML = `<p class="error">${esc(err.message)}</p>`;

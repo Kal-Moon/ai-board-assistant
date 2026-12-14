@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -60,36 +61,40 @@ def _tags_of(c, post_id):
     return [r["name"] for r in rows]
 
 
-def _post_dict(c, row, with_comments=True):
-    p = dict(row)
-    p["tags"] = _tags_of(c, p["id"])
-    if with_comments:
-        p["comments"] = [dict(r) for r in c.execute(
-            "SELECT id, author, body, created_at FROM comments WHERE post_id = ? ORDER BY created_at, id",
-            (p["id"],))]
-    return p
+def _all_tags(c):
+    """{글 번호: [태그]}. 글마다 따로 조회하면 글이 만 개일 때 느려서 한 번에 읽는다."""
+    tags = defaultdict(list)
+    for r in c.execute("SELECT pt.post_id, t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id ORDER BY t.name"):
+        tags[r["post_id"]].append(r["name"])
+    return tags
 
 
 def list_posts():
     with conn() as c:
-        rows = c.execute("SELECT * FROM posts ORDER BY created_at DESC, id DESC").fetchall()
-        out = []
-        for r in rows:
-            p = _post_dict(c, r, with_comments=False)
-            p["comment_count"] = c.execute("SELECT COUNT(*) FROM comments WHERE post_id = ?", (p["id"],)).fetchone()[0]
-            out.append(p)
-        return out
+        tags = _all_tags(c)
+        counts = dict(c.execute("SELECT post_id, COUNT(*) FROM comments GROUP BY post_id").fetchall())
+        return [{**dict(r), "tags": tags.get(r["id"], []), "comment_count": counts.get(r["id"], 0)}
+                for r in c.execute("SELECT * FROM posts ORDER BY created_at DESC, id DESC")]
 
 
 def all_posts_full():
     with conn() as c:
-        return [_post_dict(c, r) for r in c.execute("SELECT * FROM posts ORDER BY id")]
+        tags, comments = _all_tags(c), defaultdict(list)
+        for r in c.execute("SELECT post_id, id, author, body, created_at FROM comments ORDER BY created_at, id"):
+            comment = dict(r)
+            comments[comment.pop("post_id")].append(comment)
+        return [{**dict(r), "tags": tags.get(r["id"], []), "comments": comments.get(r["id"], [])}
+                for r in c.execute("SELECT * FROM posts ORDER BY id")]
 
 
 def get_post(post_id):
     with conn() as c:
         row = c.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
-        return _post_dict(c, row) if row else None
+        if not row:
+            return None
+        comments = c.execute("SELECT id, author, body, created_at FROM comments WHERE post_id = ? ORDER BY created_at, id",
+                             (post_id,))
+        return {**dict(row), "tags": _tags_of(c, post_id), "comments": [dict(r) for r in comments]}
 
 
 def create_post(title, body, author, tags, created_at=None):
@@ -123,6 +128,16 @@ def content_version():
 def get_embeddings():
     with conn() as c:
         return {r["key"]: r["vector"] for r in c.execute("SELECT key, vector FROM embeddings")}
+
+
+def embedding_keys():
+    with conn() as c:
+        return {r["key"] for r in c.execute("SELECT key FROM embeddings")}
+
+
+def embedding_count():
+    with conn() as c:
+        return c.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
 
 
 def save_embeddings(items):

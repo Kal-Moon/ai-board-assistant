@@ -7,8 +7,10 @@ import math
 import re
 import sys
 import threading
-from collections import Counter
+from collections import Counter, defaultdict
+from datetime import date, timedelta
 from functools import lru_cache
+from html import escape
 
 import numpy as np
 
@@ -18,7 +20,9 @@ import llm
 CHUNK_SIZE = 300
 CHUNK_OVERLAP = 60
 TOP_K = 5
-CHUNKS_PER_POST = 3  # 긴 글 하나가 LLM에 넘길 context를 다 차지하지 않게
+CHUNKS_PER_POST = 20  # 본문 최대 길이(5000자)의 글도 거의 다 들어가고, 댓글이 아주 많은 글이 context를 다 차지하지는 않게
+EMBED_NOW = 90  # 한 번에 새로 임베딩할 최대 chunk 수 (무료 한도가 분당 100개). 더 많으면 app/embed_posts.py로 나눠서 한다
+RECENT_DAYS = 7  # 벡터 없는 글이 많이 밀려 있어도, 이 기간에 쓰거나 댓글이 달린 글은 검색할 때 바로 임베딩한다
 # 두 방식은 점수 단위가 달라서 기준도 따로 둔다. min: 미만이면 "근거 부족", possible/high: 중복 글 판정,
 # related: 비슷한 글 추천 (글끼리 비교하면 질문과 비교할 때보다 점수가 전체적으로 높다)
 LIMITS = {"embedding": {"min": 0.66, "possible": 0.72, "high": 0.78, "related": 0.81},
@@ -55,17 +59,33 @@ def _unit(vectors):
     return m / np.linalg.norm(m, axis=1, keepdims=True)
 
 
-def embed_chunks(chunks):
-    """DB에 저장된 벡터를 재사용하고, 새로 생긴 chunk만 API로 임베딩한다."""
-    keys = [hashlib.sha256(f"{llm.EMBED_MODEL}\n{c}".encode()).hexdigest() for c in chunks]
-    cache = db.get_embeddings()
-    new = [(k, c) for k, c in zip(keys, chunks) if k not in cache]
+def chunk_key(chunk):
+    return hashlib.sha256(f"{llm.EMBED_MODEL}\n{chunk}".encode()).hexdigest()
+
+
+def embed_new(chunks):
+    """chunk들을 API로 임베딩해 DB에 저장하고 {키: 벡터}를 돌려준다."""
+    vectors = _unit(llm.embed(chunks, "RETRIEVAL_DOCUMENT"))
+    fresh = {chunk_key(c): v.tobytes() for c, v in zip(chunks, vectors)}
+    db.save_embeddings(fresh.items())
+    return fresh
+
+
+def embed_chunks(chunks, recent):
+    """DB에 저장된 벡터를 재사용하고, 새로 생긴 chunk만 API로 임베딩한다. (벡터들, 아직 벡터가 없는 chunk 수)
+    새 chunk가 EMBED_NOW보다 많으면 recent가 참인 것만 만들고 나머지는 0으로 채운다. 0인 chunk는 검색에 나오지 않는다."""
+    keys, cache = [chunk_key(c) for c in chunks], db.get_embeddings()
+    new = [(c, r) for k, c, r in zip(keys, chunks, recent) if k not in cache]
+    now = [c for c, r in new if r or len(new) <= EMBED_NOW][:EMBED_NOW]
+    if now:
+        cache.update(embed_new(now))
+        new = new[len(now):]  # 남은 개수만 쓴다
     if new:
-        vectors = _unit(llm.embed([c for _, c in new], "RETRIEVAL_DOCUMENT"))
-        fresh = {k: v.tobytes() for (k, _), v in zip(new, vectors)}
-        db.save_embeddings(fresh.items())
-        cache.update(fresh)
-    return np.array([np.frombuffer(cache[k], dtype=np.float32) for k in keys])
+        print(f"[rag] chunk {len(new)}개는 아직 임베딩 전이라 검색에서 빠집니다: python app/embed_posts.py", file=sys.stderr)
+        if len(new) == len(chunks):
+            raise llm.LLMError("임베딩한 글이 하나도 없습니다")
+    empty = bytes(len(next((cache[k] for k in keys if k in cache), b"")))
+    return np.array([np.frombuffer(cache.get(k, empty), dtype=np.float32) for k in keys]), len(new)
 
 
 @lru_cache(maxsize=256)  # 같은 글로 중복 확인과 태그 추천을 잇따라 부를 때 API를 한 번만 쓴다
@@ -85,35 +105,54 @@ def tokens(text):
     return [t for t in words + grams if t not in STOP]
 
 
+def _weigh(counts, idf):
+    """{토큰: 횟수} -> 길이가 1인 {토큰: TF-IDF 가중치}."""
+    w = {t: (1 + math.log(c)) * idf[t] for t, c in counts.items() if t in idf}
+    norm = math.sqrt(sum(x * x for x in w.values()))
+    return {t: x / norm for t, x in w.items()}
+
+
 class Index:
-    """shortcut: 모든 chunk와 비교, 글이 수천 개를 넘으면 벡터 DB로 교체."""
+    """shortcut: 모든 chunk와 비교, 글이 수만 개를 넘으면 벡터 DB로 교체."""
 
     def __init__(self, posts, version=None):
         self.version = version
         self.chunks = [(p["id"], p["title"], c) for p in posts for c in post_to_chunks(p)]
-        self.vectors = None  # 의미 임베딩은 첫 검색 때 만든다
-        docs = [Counter(tokens(c)) for _, _, c in self.chunks]
-        df = Counter(t for d in docs for t in d)
-        self.vocab = {t: i for i, t in enumerate(df)}
-        n = len(docs)
-        self.idf = np.array([math.log((1 + n) / (1 + df[t])) + 1 for t in self.vocab])
-        self.matrix = np.vstack([self.embed_counts(d) for d in docs]) if docs else np.zeros((0, 0))
+        since = str(date.today() - timedelta(days=RECENT_DAYS))
+        self.recent = {p["id"] for p in posts if max([p["created_at"], *(c["created_at"] for c in p["comments"])]) >= since}
+        self.vectors = None  # 의미 임베딩과 TF-IDF는 처음 쓸 때 만든다
+        self.missing = self.saved = 0  # 벡터가 없는 chunk 수, 읽을 때 DB에 있던 벡터 수
+        self._tfidf = None
 
-    def embed_counts(self, counts):
-        v = np.zeros(len(self.vocab))
-        for t, c in counts.items():
-            if t in self.vocab:
-                v[self.vocab[t]] = 1 + math.log(c)
-        v *= self.idf
-        norm = np.linalg.norm(v)
-        return v / norm if norm else v
+    def tfidf(self):
+        """(idf, chunk별 가중치, 토큰별 [chunk 번호들, 가중치들]). 0이 대부분인 표 대신 있는 값만 저장해 메모리를 아낀다."""
+        if self._tfidf is None:
+            docs = [Counter(tokens(c)) for _, _, c in self.chunks]
+            idf = {t: math.log((1 + len(docs)) / (1 + df)) + 1 for t, df in Counter(t for d in docs for t in d).items()}
+            rows, postings = [_weigh(d, idf) for d in docs], defaultdict(lambda: ([], []))
+            for i, row in enumerate(rows):
+                for t, w in row.items():
+                    postings[t][0].append(i)
+                    postings[t][1].append(w)
+            self._tfidf = idf, rows, {t: (np.array(ids), np.array(ws)) for t, (ids, ws) in postings.items()}
+        return self._tfidf
 
-    def embed(self, text):
-        return self.embed_counts(Counter(tokens(text)))
+    def row_scores(self, row):
+        """가중치 하나와 모든 chunk의 TF-IDF 유사도."""
+        postings, out = self.tfidf()[2], np.zeros(len(self.chunks))
+        for t, w in row.items():
+            ids, ws = postings[t]
+            out[ids] += w * ws
+        return out
+
+    def word_scores(self, text):
+        return self.row_scores(_weigh(Counter(tokens(text)), self.tfidf()[0]))
 
     def dense(self):
-        if self.vectors is None:
-            self.vectors = embed_chunks([c for _, _, c in self.chunks])
+        # embed_posts.py가 그사이 벡터를 더 만들었으면 다시 읽는다
+        if self.vectors is None or (self.missing and db.embedding_count() != self.saved):
+            self.vectors, self.missing = embed_chunks([c for _, _, c in self.chunks], [pid in self.recent for pid, _, _ in self.chunks])
+            self.saved = db.embedding_count()
         return self.vectors
 
     def scores(self, query):
@@ -122,7 +161,7 @@ class Index:
             return self.dense() @ embed_query(query), "embedding"
         except llm.LLMError as e:
             print(f"[rag] 임베딩을 쓸 수 없어 TF-IDF로 검색: {e}", file=sys.stderr)
-            return self.matrix @ self.embed(query), "tfidf"
+            return self.word_scores(query), "tfidf"
 
     def search(self, query):
         """모든 chunk를 점수 높은 순으로."""
@@ -131,7 +170,7 @@ class Index:
         scores, mode = self.scores(query)
         order = np.argsort(-scores)
         return [{"post_id": self.chunks[i][0], "title": self.chunks[i][1],
-                 "chunk": self.chunks[i][2], "score": round(float(scores[i]), 3), "mode": mode} for i in order]
+                 "chunk": self.chunks[i][2], "pos": int(i), "score": round(float(scores[i]), 3), "mode": mode} for i in order]
 
 
 _index = None
@@ -157,25 +196,30 @@ def search_posts(query, k=TOP_K):
     for hit in index().search(query):
         cur = best.get(hit["post_id"])
         if cur is None:
-            best[hit["post_id"]] = {**hit, "chunks": [hit["chunk"]]}
-        elif len(cur["chunks"]) < CHUNKS_PER_POST:
-            cur["chunks"].append(hit["chunk"])
-    return sorted(best.values(), key=lambda h: -h["score"])[:k]
+            best[hit["post_id"]] = {**hit, "parts": [(hit["pos"], hit["chunk"])]}
+        elif len(cur["parts"]) < CHUNKS_PER_POST:
+            cur["parts"].append((hit["pos"], hit["chunk"]))
+    top = sorted(best.values(), key=lambda h: -h["score"])[:k]
+    for h in top:
+        h["chunks"] = [c for _, c in sorted(h.pop("parts"))]  # 점수 순이 아니라 글에 나온 순서로
+    return top
 
 
 def similar_posts(post_id, k=3):
     """이미 만들어 둔 벡터끼리 비교해 비슷한 글을 찾는다 (글끼리 점수 = 가장 비슷한 chunk 쌍의 점수)."""
     idx = index()
-    try:
-        vectors, mode = idx.dense(), "embedding"
-    except llm.LLMError as e:
-        print(f"[rag] 임베딩을 쓸 수 없어 TF-IDF로 비교: {e}", file=sys.stderr)
-        vectors, mode = idx.matrix, "tfidf"
     mine = [i for i, c in enumerate(idx.chunks) if c[0] == post_id]
     if not mine:
         return []
+    try:
+        vectors, mode = idx.dense(), "embedding"
+        scores = (vectors[mine] @ vectors.T).max(axis=0)
+    except llm.LLMError as e:
+        print(f"[rag] 임베딩을 쓸 수 없어 TF-IDF로 비교: {e}", file=sys.stderr)
+        rows, mode = idx.tfidf()[1], "tfidf"
+        scores = np.max([idx.row_scores(rows[i]) for i in mine], axis=0)
     best = {}
-    for (pid, title, _), s in zip(idx.chunks, (vectors[mine] @ vectors.T).max(axis=0)):
+    for (pid, title, _), s in zip(idx.chunks, scores):
         if pid != post_id and s > best.get(pid, {"score": 0})["score"]:
             best[pid] = {"id": pid, "title": title, "score": round(float(s), 3), "mode": mode}
     return sorted((h for h in best.values() if reaches(h, "related")), key=lambda h: -h["score"])[:k]
@@ -188,9 +232,31 @@ def reaches(hit, level="min"):
 # ---------- 답변 ----------
 SYSTEM = """너는 개발 학습 게시판의 AI 도우미다.
 반드시 아래 <context>의 게시글 내용만 근거로 한국어로 답한다.
-- 문장마다 근거가 된 게시글을 [#id] 형식으로 표시한다.
+- 문장마다 근거가 된 게시글을 [#id] 형식으로 표시한다. 여러 개면 [#1] [#2]처럼 따로 쓴다.
+- 글을 쓴 사람과 날짜는 post 태그의 author와 date에 있다.
+- context는 질문과 가까운 글 몇 개뿐이다. 어떤 기간의 글 전부나 글의 개수를 묻는 질문일 때만, 일부 글만 보고 답한다고 밝힌다.
 - context에 답이 없으면 지어내지 말고 "게시판에 관련 근거가 부족합니다"라고 답한다.
 - 5~8문장 이내로 간결하게."""
+
+
+def _post_block(hit):
+    """LLM에 넘길 글 하나. 글 내용이 <post>나 <context> 태그를 흉내 내 구분을 깨지 못하게 바꾼다."""
+    p = db.get_post(hit["post_id"])
+    text = re.sub(r"<(?=\s*/?\s*(?:post|context)\b)", "＜", "\n".join(hit["chunks"]), flags=re.I)
+    return f'<post id="{p["id"]}" author="{escape(p["author"])}" date="{p["created_at"][:10]}">\n{text}\n</post>'
+
+
+def check_citations(answer, allowed):
+    """답변의 출처를 [#1] [#2] 꼴로 맞추고, LLM에 주지 않은 글 번호는 지운다. (고친 답변, 남은 번호들)"""
+    kept = set()
+
+    def fix(m):
+        ids = [int(x) for x in re.findall(r"\d+", m.group())]
+        good = [i for i in ids if i in allowed]
+        kept.update(good)
+        return " ".join(f"[#{i}]" for i in good) or "(출처 확인 안 됨)"
+
+    return re.sub(r"\[#\d+(?:\s*,\s*#?\d+)*\]", fix, answer), kept
 
 
 def ask(question, k=TOP_K):
@@ -202,11 +268,13 @@ def ask(question, k=TOP_K):
                 "sources": [], "insufficient": True,
                 "top_score": hits[0]["score"] if hits else 0}
 
-    context = "\n\n".join(f"<post id=\"{h['post_id']}\">\n" + "\n".join(h["chunks"]) + "\n</post>"
-                          for h in relevant)
+    context = "\n\n".join(_post_block(h) for h in relevant)
     try:
-        answer = llm.ask(SYSTEM, f"<context>\n{context}\n</context>\n\n질문: {question}")
+        answer = llm.ask(SYSTEM, f"<context>\n{context}\n</context>\n\n오늘 날짜: {date.today()}\n질문: {question}")
+        answer, cited = check_citations(answer, {h["post_id"] for h in relevant})
         mode = "llm"
+        if not cited and "근거가 부족합니다" in answer:  # 점수는 넘었지만 LLM이 읽어 보니 답이 없는 경우
+            return {"answer": answer, "sources": [], "insufficient": True, "mode": mode, "top_score": hits[0]["score"]}
     except llm.LLMError as e:
         answer = ("(LLM 호출 실패: " + str(e)[:120] + ")\n검색된 관련 게시글:\n" +
                   "\n".join(f"- [#{h['post_id']}] {h['title']}" for h in relevant))

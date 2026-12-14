@@ -8,7 +8,7 @@
 ```text
 ai-board-assistant/
 ├── app/            # Flask 앱, RAG · MCP · Agent, 화면(static/), 테스트(tests/)
-├── data/           # 게시글 seed 데이터 33개 (seed_posts.json)
+├── data/           # 게시글 seed 데이터 33개 (seed_posts.json), 연습용 글 재료 (bulk_facts.txt)
 └── docs/           # 구현 명세(SPEC.md), 첫 버전(TF-IDF 검색) 기준 학습 페이지(study-trainer.html, rag-explained.html)
 ```
 
@@ -29,6 +29,8 @@ ai-board-assistant/
 pip install -r requirements.txt
 cp .env.example .env          # .env에 GEMINI_API_KEY 입력 (Google AI Studio 무료 키, git에 안 올라감)
 python app/seed.py            # app/board.db 생성, data/seed_posts.json의 게시글 33개
+python app/seed_bulk.py       # (선택) 연습용 글을 더해 1만 개로. 원래 글은 그대로
+python app/embed_posts.py     # (선택) 글을 한꺼번에 많이 넣었을 때 임베딩 채우기. 무료 한도 때문에 하루 800개씩
 python app/app.py             # http://localhost:5000  (PORT 환경 변수로 변경 가능)
 ```
 
@@ -66,7 +68,7 @@ python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 
 
 | Method | Path | 역할 |
 |---|---|---|
-| GET | `/api/posts` | 게시글 목록 |
+| GET | `/api/posts?page=&tag=` | 게시글 목록 한 쪽(50개) `{total, page_size, posts}` |
 | GET | `/api/posts/<id>` | 게시글 상세 (댓글 포함) |
 | GET | `/api/posts/<id>/similar` | 비슷한 글 최대 3개 `[{id, title, score, mode}]` |
 | POST | `/api/posts` | 게시글 작성 `{title, body, author, tags}` |
@@ -95,18 +97,23 @@ python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 
 Seed 33개 (`data/seed_posts.json`, `python app/seed.py`로 적재) — 운영체제, 네트워크, 알고리즘, RAG/MCP/Agent, 프로젝트 회고, 협업.
 시연용으로 **비슷한 글**(#1 프로세스/스레드, #2·#29 문맥 교환), **논쟁 댓글**(#23 탭 vs 스페이스), **이번 주 글**(12/7~12/11)을 일부러 넣었습니다.
 
+연습용 글 9,967개 (`python app/seed_bulk.py`) — 실제로 사람이 쓴 글이 아니라, `data/bulk_facts.txt`의 설명 168개를 서로 다른 주제끼리 둘씩 짝지어 만든 글입니다. 작성자가 모두 `연습봇`이고 날짜는 2026-11-19 이전이라 주간 리포트에는 나오지 않습니다.
+
 ## 7. RAG 구현 방식 (`app/rag.py`)
 
 ```
 게시글 -> 문서(제목+태그+본문+댓글) -> chunk(300자, overlap 60, 앞에 "[#id] 제목" 부착)
        -> Gemini 의미 임베딩 (실패하면 로컬 TF-IDF) -> 질문 벡터와 코사인 유사도 top-k(5)
-       -> 같은 글의 chunk를 묶어 <post id> context 구성 -> Gemini 답변([#id] 출처 표기)
+       -> 같은 글의 chunk를 글 순서대로 묶어(글당 최대 20개) <post id author date> context 구성 -> Gemini 답변
+       -> 출처 [#id] 검사
 ```
 
 - **의미 임베딩**: 글자가 달라도 뜻이 같으면 찾습니다. 예를 들어 "동적 계획법"으로 물어도 "DP" 글이 나옵니다.
 - **로컬 TF-IDF로 대체**: 키가 없거나 한도 초과, 연결 실패면 직접 만든 TF-IDF로 검색해 앱이 멈추지 않습니다. 한국어는 조사 때문에 단어가 잘 안 맞아서 **한글 글자 2-gram + 영문/숫자 단어**를 토큰으로 쓰고, "방법/궁금/나요" 같은 질문 상투어는 불용어로 뺐습니다.
 - **임베딩 캐시**: chunk 벡터를 `embeddings` 테이블에 저장해, 글이나 댓글이 추가돼도 새로 생긴 chunk만 API로 보냅니다.
-- **근거 부족 처리**: 유사도가 기준 미만이면 LLM을 부르지 않고 "근거가 부족합니다"로 답합니다 (예: "쿠버네티스 배포 방법"). 두 방식은 점수 단위가 달라서 기준을 따로 둡니다(`LIMITS`). 프롬프트에도 "context에 없으면 지어내지 말 것"을 넣었습니다.
+- **근거 부족 처리**: 유사도가 기준 미만이면 LLM을 부르지 않고 "근거가 부족합니다"로 답합니다 (예: "쿠버네티스 배포 방법"). 두 방식은 점수 단위가 달라서 기준을 따로 둡니다(`LIMITS`). 프롬프트에도 "context에 없으면 지어내지 말 것"을 넣었습니다. LLM이 글을 읽고 근거가 부족하다고 하면 참고 글도 보여 주지 않습니다.
+- **출처 검사**: LLM에 주지 않은 글 번호를 출처로 적으면 "(출처 확인 안 됨)"으로 바꿉니다. 준 글을 엉뚱한 문장에 붙인 것까지는 잡지 못합니다.
+- **구분 태그 보호**: 글 속에 `</context>`나 `<post>`가 있으면 힘을 잃게 바꿔 LLM에 넘깁니다.
 
 | 방식 | 근거 부족 기준 | 중복 있음 / 높음 | 비슷한 글 |
 |---|---|---|---|
@@ -238,7 +245,7 @@ Agent 실행 결과 (Gemini `gemini-3.5-flash-lite`, tool 호출 순서: `detect
 | # | 질문 | 경로 | 결과 요약 |
 |---|---|---|---|
 | 1 | 프로세스와 스레드 차이를 설명한 글을 찾아줘 | RAG | 메모리 공유·스택·TLB flush 차이를 문장마다 [#1]·[#29]·[#2] 출처와 함께 설명. 참고: #1 (0.809), #29 (0.76), #2 (0.733) 등 |
-| 2 | 쿠버네티스 배포 방법 알려줘 | RAG | 최고 유사도가 기준 0.66 미만 → LLM 호출 없이 **"근거 부족"** |
+| 2 | 쿠버네티스 배포 방법 알려줘 | RAG | 최고 유사도가 기준 0.66 미만 → LLM 호출 없이 **"근거 부족"** (연습용 글을 넣으면 배포 관련 글이 기준을 넘어, LLM이 읽고 "근거 부족"으로 답함) |
 | 3 | 이번 주 많이 나온 주제를 알려줘 | Agent · 주간 리포트 | 이번 주 16건을 LLM/RAG/Agent, 협업, 웹, 알고리즘으로 묶어 정리 (`search_posts`) |
 | 4 | 논쟁이 심한 댓글이 있는지 봐줘 | Agent · 운영자 보조 | #23 탭 vs 스페이스에서 student20의 공격적 표현과 코치 중재를 찾아냄 (`search_posts`, `summarize_thread`, `get_post`) |
 | 5 | #16 게시글 댓글 흐름을 정리해줘 | Agent · 댓글 요약 | 질문 → 설명 → 반문 → 재사용성 답변 흐름, 분위기 "평온한 기술 Q&A" (`summarize_thread`, `get_post`) |
@@ -258,7 +265,9 @@ Agent 실행 결과 (Gemini `gemini-3.5-flash-lite`, tool 호출 순서: `detect
 ## 13. 한계점과 개선 아이디어
 
 - 검색할 때마다 임베딩 API를 부르고 질문과 게시글이 Google로 전송됩니다. 무료 등급은 **분당 한도**가 있어 짧은 시간에 많이 쓰면 TF-IDF로 바뀌고, 이때는 동의어("문맥 교환" ↔ "컨텍스트 스위칭")를 못 찾습니다
-- 질문을 **모든 chunk와 비교**합니다. 수천 개 이상이면 벡터 DB 필요
+- 질문을 **모든 chunk와 비교**합니다. 글 1만 개에서 검색 계산은 0.1초 안쪽이지만, 글이 추가된 뒤 첫 검색은 인덱스를 새로 만드느라 1~2초 걸립니다. 수만 개 이상이면 벡터 DB 필요
+- 무료 등급은 임베딩이 **하루 1000개**(검색 질문 포함)라 1만 개를 다 채우는 데 12일쯤 걸립니다. 아직 벡터가 없는 글은 의미 검색에 나오지 않습니다 (`app/embed_posts.py`로 이어서 채움). 최근 7일 안에 쓰거나 댓글이 달린 글은 검색할 때 바로 채웁니다
+- 글이 늘면 단어 검색(TF-IDF)이 더 약해집니다. 같은 질문 20개에서 1등이 정답인 경우가 글 33개일 때 11개, 1만 개일 때 9개였습니다
 - 요청 분류가 **키워드 규칙**이라 표현이 다르면 `qa`로 떨어집니다 (LLM이 tool을 고르므로 대부분 복구되지만). → LLM 분류로 개선
 - 기준 점수(`LIMITS`)는 seed 데이터와 따로 만든 질문(실제 사용자 질문이 아님)으로만 정했습니다
 - 무료 등급 하루 한도 때문에 시연 중 많이 쓰면 fallback으로 바뀔 수 있습니다. → 유료 키 또는 응답 캐시

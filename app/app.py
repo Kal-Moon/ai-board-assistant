@@ -9,6 +9,8 @@ import mcp_tools
 import rag
 import seed
 
+PAGE_SIZE = 50
+
 app = Flask(__name__, static_folder="static", static_url_path="")
 
 
@@ -40,7 +42,9 @@ def index():
 
 @app.get("/api/posts")
 def list_posts():
-    return jsonify(db.list_posts())
+    tag, page = request.args.get("tag", "").lower(), max(request.args.get("page", 1, type=int), 1)
+    posts = [p for p in db.list_posts() if not tag or tag in (t.lower() for t in p["tags"])]
+    return jsonify({"total": len(posts), "page_size": PAGE_SIZE, "posts": posts[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]})
 
 
 @app.get("/api/posts/<int:post_id>")

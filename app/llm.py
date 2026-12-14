@@ -27,7 +27,7 @@ class LLMError(Exception):
 
 
 _client = None
-_blocked_until = 0  # 한도 초과나 연결 실패 뒤 이 시각까지는 부르지 않는다 (한 요청에서 LLM을 여러 번 부를 때 매번 기다리지 않게)
+_blocked_until = {}  # {모델: 시각} 한도 초과나 연결 실패 뒤 이 시각까지는 부르지 않는다 (부를 때마다 시간 초과를 기다리지 않게)
 BLOCK_SECONDS = 60
 
 
@@ -61,6 +61,20 @@ def _as_llm_error():
         raise LLMError(f"연결 실패: {e}") from e
 
 
+@contextmanager
+def _calling(model):
+    """모델 호출 하나를 감싼다. 한도 초과나 연결 실패면 BLOCK_SECONDS 동안 그 모델을 부르지 않고 바로 실패한다."""
+    if time.monotonic() < _blocked_until.get(model, 0):
+        raise LLMError(f"방금 한도 초과 또는 연결 실패가 있어 1분 동안 {model}을 부르지 않습니다")
+    with _as_llm_error():
+        try:
+            yield
+        except (errors.ClientError, OSError, httpx2.HTTPError) as e:
+            if getattr(e, "code", 429) == 429:  # 네트워크 예외는 code가 없다
+                _blocked_until[model] = time.monotonic() + BLOCK_SECONDS
+            raise
+
+
 def generate(contents, system=None, tools=None, tool_mode="AUTO", max_tokens=4000):
     """generate_content 한 번. tools는 FunctionDeclaration 리스트, tool_mode="NONE"이면 tool 호출 금지."""
     config = types.GenerateContentConfig(
@@ -71,16 +85,8 @@ def generate(contents, system=None, tools=None, tool_mode="AUTO", max_tokens=400
         # Agent가 tool 실행을 직접 통제하므로 SDK의 자동 함수 호출은 끈다
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
     )
-    global _blocked_until
-    if time.monotonic() < _blocked_until:
-        raise LLMError("방금 한도 초과 또는 연결 실패가 있어 1분 동안 LLM을 부르지 않습니다")
-    with _as_llm_error():
-        try:
-            resp = client().models.generate_content(model=MODEL, contents=contents, config=config)
-        except (errors.ClientError, OSError, httpx2.HTTPError) as e:
-            if getattr(e, "code", 429) == 429:  # 네트워크 예외는 code가 없다
-                _blocked_until = time.monotonic() + BLOCK_SECONDS
-            raise
+    with _calling(MODEL):
+        resp = client().models.generate_content(model=MODEL, contents=contents, config=config)
     if not text_of(resp) and not any(p.function_call for p in parts_of(resp)):  # 토큰 한도, 안전 필터 등
         raise LLMError(f"빈 응답 ({resp.candidates[0].finish_reason if resp.candidates else '후보 없음'})")
     return resp
@@ -92,7 +98,7 @@ def embed(texts, task):
     config = types.EmbedContentConfig(task_type=task, http_options=types.HttpOptions(
         timeout=10_000, retry_options=types.HttpRetryOptions(attempts=1)))
     out = []
-    with _as_llm_error():
+    with _calling(EMBED_MODEL):
         for i in range(0, len(texts), 100):  # 요청 하나에 최대 100개
             resp = client().models.embed_content(model=EMBED_MODEL, contents=texts[i:i + 100], config=config)
             out += [e.values for e in resp.embeddings]
