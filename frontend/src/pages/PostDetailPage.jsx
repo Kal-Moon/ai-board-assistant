@@ -8,6 +8,7 @@ import { hasLiked, markLiked } from '../utils/storage'
 import CommentList from '../components/comment/CommentList.jsx'
 import CommentForm from '../components/comment/CommentForm.jsx'
 import PasswordModal from '../components/common/PasswordModal.jsx'
+import AiAnswerButton from '../components/agent/AiAnswerButton.jsx'
 
 export default function PostDetailPage() {
   const { postId } = useParams()
@@ -124,7 +125,7 @@ export default function PostDetailPage() {
         <button onClick={() => setModal('delete')}>삭제</button>
       </div>
 
-      {/* TODO(D3): <AiAnswerButton postId={postId} onDone={loadComments} /> */}
+      <AiAnswerButton postId={postId} onDone={loadComments} />
 
       <section className="comments-section">
         <h3>답변 {visibleCommentCount}</h3>

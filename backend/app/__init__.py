@@ -23,9 +23,8 @@ def create_app(config_class=Config) -> Flask:
     app.register_blueprint(comments_bp, url_prefix="/api")
     app.register_blueprint(tags_bp, url_prefix="/api/tags")
 
-    # TODO(D3): AI 에이전트 API 등록
-    # from .api.agent import bp as agent_bp
-    # app.register_blueprint(agent_bp, url_prefix="/api/agent")
+    from .api.agent import bp as agent_bp
+    app.register_blueprint(agent_bp, url_prefix="/api/agent")
 
     register_error_handlers(app)
 

@@ -1,8 +1,10 @@
 import client from './client'
 
-// TODO(D3): AI 답변 생성 요청 (오래 걸리므로 timeout 넉넉하게)
+// AI 답변 생성 요청 → 생성된 AI 댓글
+// AI 가 검색·생성하느라 10~30초 걸리므로 timeout 넉넉하게 (body 없음 → 두 번째 인자 null)
 export async function requestAiAnswer(postId) {
-  throw new Error('TODO: requestAiAnswer')
+  const res = await client.post(`/agent/posts/${postId}/answer`, null, { timeout: 120000 })
+  return res.data
 }
 
 // 글 작성 중 "비슷한 질문" 추천 (RAG 의미 검색)
