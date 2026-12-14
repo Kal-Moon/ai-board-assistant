@@ -326,17 +326,17 @@ macOS에서는 `app/run.command`를 더블클릭하면 위 과정을 차례로 �
 
 `cd app && uv run pytest`로 127개가 돈다. 모든 테스트는 fake 어댑터와 임시 DB를 쓰므로 API 키 없이 약 2초 안에 끝난다.
 
-| 파일 | 테스트 함수 | 다루는 것 |
+| 파일 | 테스트 수 | 다루는 것 |
 | --- | --- | --- |
-| `test_agent_guards.py` | 21 | 반복 제한, 중복 호출 차단, 기본 tool 강제, 실패 반영 |
-| `test_tools.py` | 18 | tool 7개의 입력 검증, 오류 코드, 호출 로그 |
-| `test_posts_api.py` | 16 | 게시글·댓글 API, 검색, 정렬, 조회수 |
-| `test_rag.py` | 13 | 색인, 검색, 근거 부족 처리, 출처 거르기 |
-| `test_chunker.py` | 9 | chunk 분할과 겹침 |
-| `test_llm.py` | 8 | 어댑터 변환, JSON 파싱 |
+| `test_agent_guards.py` | 28 | 반복 제한, 중복 호출 차단, 기본 tool 강제, 실패 반영 |
+| `test_tools.py` | 29 | tool 7개의 입력 검증, 오류 코드, 호출 로그 |
+| `test_posts_api.py` | 28 | 게시글·댓글 API, 검색, 정렬, 조회수 |
+| `test_rag.py` | 16 | 색인, 검색, 근거 부족 처리, 출처 거르기 |
+| `test_llm.py` | 13 | 어댑터 변환, JSON 파싱 |
+| `test_chunker.py` | 11 | chunk 분할과 겹침 |
 | `test_mcp_server.py` | 2 | MCP tool 목록과 호출 |
 
-함수 수의 합은 87이고, 여러 값으로 반복하는 테스트까지 더하면 127개다.
+합계 127개(`uv run pytest --collect-only`로 확인).
 
 ## 최근 바뀐 점과 한계
 

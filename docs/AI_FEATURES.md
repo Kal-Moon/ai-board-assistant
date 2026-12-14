@@ -1,4 +1,4 @@
-# AI 기능 구현과 동작 방식
+[[]]# AI 기능 구현과 동작 방식
 
 2026-12-11 기준 · 코드: `app/llm.py`, `app/rag.py`, `app/tools.py`, `app/agent.py`, `app/mcp_server.py`
 
@@ -332,17 +332,17 @@ tool 목록, 검증, 실행, 로그는 모두 `tools.py`가 맡으므로, MCP로
 
 ## 7. 실패했을 때의 동작
 
-| 상황 | 어디서 | 사용자에게 보이는 것 |
-| --- | --- | --- |
-| API 키나 모델 이름이 없음 | `llm.chat_ready()` | `LLM_ERROR`(502), `.env`를 확인하라는 메시지 |
-| 모델 API 호출 실패 | `llm` 어댑터 | `LLM_ERROR`(502) |
-| 모델이 JSON 형식을 안 지킴 | `chat_json`, RAG, Agent | 한 번 더 시도. RAG와 Agent는 응답 문장을 그대로 답변으로 쓴다 |
-| 색인이 비어 있음 | `rag.search_chunks` | `INDEX_NOT_READY`(503). Agent 안에서는 그 tool만 실패로 기록되고 계속한다 |
-| 글 작성 중 색인 실패 | `routes._index` | 글은 저장, 응답 `indexed: false` |
-| 임베딩 설정이 없음 | `routes._index` | 색인을 건너뛰고 `indexed: false` |
-| 근거가 될 글이 없음 | `rag.answer_question` | "게시판에서 관련 내용을 충분히 찾지 못했습니다…", 출처 없음 |
-| tool 입력이 틀림 | `tools.call_tool` | `INVALID_INPUT`과 필드별 이유. Agent에서는 모델이 인자를 고쳐 다시 부를 수 있다 |
-| 없는 게시글 | `get_post`, `summarize_thread` | `NOT_FOUND`. Agent에서는 `failures`와 답변 끝에 반영 |
+| 상황                | 어디서                            | 사용자에게 보이는 것                                              |
+| ----------------- | ------------------------------ | -------------------------------------------------------- |
+| API 키나 모델 이름이 없음  | `llm.chat_ready()`             | `LLM_ERROR`(502), `.env`를 확인하라는 메시지                      |
+| 모델 API 호출 실패      | `llm` 어댑터                      | `LLM_ERROR`(502)                                         |
+| 모델이 JSON 형식을 안 지킴 | `chat_json`, RAG, Agent        | 한 번 더 시도. RAG와 Agent는 응답 문장을 그대로 답변으로 쓴다                 |
+| 색인이 비어 있음         | `rag.search_chunks`            | `INDEX_NOT_READY`(503). Agent 안에서는 그 tool만 실패로 기록되고 계속한다 |
+| 글 작성 중 색인 실패      | `routes._index`                | 글은 저장, 응답 `indexed: false`                               |
+| 임베딩 설정이 없음        | `routes._index`                | 색인을 건너뛰고 `indexed: false`                                |
+| 근거가 될 글이 없음       | `rag.answer_question`          | "게시판에서 관련 내용을 충분히 찾지 못했습니다…", 출처 없음                      |
+| tool 입력이 틀림       | `tools.call_tool`              | `INVALID_INPUT`과 필드별 이유. Agent에서는 모델이 인자를 고쳐 다시 부를 수 있다  |
+| 없는 게시글            | `get_post`, `summarize_thread` | `NOT_FOUND`. Agent에서는 `failures`와 답변 끝에 반영               |
 
 ---
 
@@ -350,14 +350,17 @@ tool 목록, 검증, 실행, 로그는 모두 `tools.py`가 맡으므로, MCP로
 
 `cd app && uv run pytest`로 127개가 API 키 없이 약 2초 안에 돈다. 모든 테스트가 `fake` 어댑터와 임시 DB·Chroma를 쓴다.
 
-| 파일 | 함수 수 | AI 기능에서 확인하는 것 |
-| --- | --- | --- |
-| `test_agent_guards.py` | 21 | 허용 목록, 중복 호출 차단, 3회 제한, 막힌 라운드 종료, nudge와 기본 tool 강제, 지어낸 게시글 ID 거르기, 실패 반영, 실행 기록 |
-| `test_tools.py` | 18 | tool 7개의 입력 검증, 오류 코드, 태그 정리, `tool_logs` 기록 |
-| `test_rag.py` | 13 | 색인과 재색인, 모델별 컬렉션, 근거 부족 처리, 출처 거르기, 색인 실패해도 글 저장 |
-| `test_chunker.py` | 9 | chunk 길이, 겹침, 문단·문장 분할, 문서 변환 |
-| `test_llm.py` | 8 | 메시지·tool 형식 변환, tool 인자 파싱, JSON 추출, 호환 서버 호출 |
+| 파일 | 테스트 수 | AI 기능에서 확인하는 것 |
+| --- | ---: | --- |
+| `test_agent_guards.py` | 28 | 허용 목록, 중복 호출 차단, 3회 제한, 막힌 라운드 종료, nudge와 기본 tool 강제, 지어낸 게시글 ID 거르기, 실패 반영, 실행 기록 |
+| `test_tools.py` | 29 | tool 7개의 입력 검증, 오류 코드, 태그 정리, `tool_logs` 기록 |
+| `test_posts_api.py` | 28 | 게시글·댓글 API, 검색, 정렬, 조회수 |
+| `test_rag.py` | 16 | 색인과 재색인, 모델별 컬렉션, 근거 부족 처리, 출처 거르기, 색인 실패해도 글 저장 |
+| `test_chunker.py` | 11 | chunk 길이, 겹침, 문단·문장 분할, 문서 변환 |
+| `test_llm.py` | 13 | 메시지·tool 형식 변환, tool 인자 파싱, JSON 추출, 호환 서버 호출 |
 | `test_mcp_server.py` | 2 | MCP tool 목록과 호출이 `call_tool`을 거치는지 |
+
+합계 127개이며 `uv run pytest --collect-only`로 확인했다.
 
 실제 모델(`gpt-5.4-mini`, `text-embedding-3-small`)로 돌린 질문 5개의 결과는 [test_results.md](test_results.md)에 있다.
 

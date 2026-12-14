@@ -87,13 +87,13 @@ cd app && uv run python mcp_server.py      # MCP 서버 (stdio)
 
 ## 6. 데이터 구조
 
-| 테이블 | 내용 |
-|---|---|
-| `posts` | 제목, 본문, 작성자, 작성일, 조회수 |
-| `comments` | 게시글, 작성자, 본문, 작성일 |
-| `tags`, `post_tags` | 태그와 게시글-태그 연결 |
-| `tool_logs` | tool 호출 기록(호출자, 인자, 오류, 소요 시간) |
-| `agent_runs`, `agent_steps` | Agent 실행과 단계별 기록 |
+| 테이블                         | 내용                             |
+| --------------------------- | ------------------------------ |
+| `posts`                     | 제목, 본문, 작성자, 작성일, 조회수          |
+| `comments`                  | 게시글, 작성자, 본문, 작성일              |
+| `tags`, `post_tags`         | 태그와 게시글-태그 연결                  |
+| `tool_logs`                 | tool 호출 기록(호출자, 인자, 오류, 소요 시간) |
+| `agent_runs`, `agent_steps` | Agent 실행과 단계별 기록               |
 
 Seed data는 [data/posts.json](data/posts.json)의 게시글 35개다. 운영체제, 네트워크, 알고리즘, DB, 협업 등 학습 질문이며, 각 글에 태그와 댓글이 달려 있다. 중복 글 탐지를 시험할 수 있도록 주제가 겹치는 글도 일부 넣었다.
 
@@ -110,15 +110,15 @@ Seed data는 [data/posts.json](data/posts.json)의 게시글 35개다. 운영체
 
 ## 8. MCP tool 목록
 
-| Tool 이름 | 역할 | 입력 검증 / 오류 처리 |
-|---|---|---|
-| `search_posts` | 키워드, 태그, 작성일 범위로 게시글 검색 | 검색어 1~100자, 태그 최대 5개, `limit` 1~20 |
-| `get_post` | 게시글 본문과 댓글 조회 | `post_id` 양의 정수. 없으면 `NOT_FOUND` |
-| `rag_search` | 의미 기반 게시글 검색 | 문장 2~1000자, `top_k` 1~10. 색인이 비면 `INDEX_NOT_READY` |
-| `detect_duplicate` | 초안과 비슷한 글을 찾아 중복 위험(high/medium/low) 판단 | 본문 10~5000자, 제목 200자 이하 |
-| `suggest_tags` | 글에 맞는 태그 추천 | 본문 10~5000자, `max_tags` 1~5 |
-| `summarize_thread` | 게시글과 댓글 흐름 요약 | `post_id` 양의 정수. 없으면 `NOT_FOUND` |
-| `create_post_draft` | 주제와 메모로 제목·개요·태그 초안 작성 | 주제 5~1000자, 메모 3000자 이하 |
+| Tool 이름             | 역할                                      | 입력 검증 / 오류 처리                                      |
+| ------------------- | --------------------------------------- | -------------------------------------------------- |
+| `search_posts`      | 키워드, 태그, 작성일 범위로 게시글 검색                 | 검색어 1~100자, 태그 최대 5개, `limit` 1~20                 |
+| `get_post`          | 게시글 본문과 댓글 조회                           | `post_id` 양의 정수. 없으면 `NOT_FOUND`                   |
+| `rag_search`        | 의미 기반 게시글 검색                            | 문장 2~1000자, `top_k` 1~10. 색인이 비면 `INDEX_NOT_READY` |
+| `detect_duplicate`  | 초안과 비슷한 글을 찾아 중복 위험(high/medium/low) 판단 | 본문 10~5000자, 제목 200자 이하                            |
+| `suggest_tags`      | 글에 맞는 태그 추천                             | 본문 10~5000자, `max_tags` 1~5                        |
+| `summarize_thread`  | 게시글과 댓글 흐름 요약                           | `post_id` 양의 정수. 없으면 `NOT_FOUND`                   |
+| `create_post_draft` | 주제와 메모로 제목·개요·태그 초안 작성                  | 주제 5~1000자, 메모 3000자 이하                            |
 
 모든 입력은 Pydantic 모델로 검증하고, 실패하면 `INVALID_INPUT`과 어떤 필드가 왜 틀렸는지를 돌려준다. tool은 예외를 밖으로 던지지 않고 항상 `{"ok": true, "data"}` 또는 `{"ok": false, "error": {"code", "message"}}`를 돌려준다. LLM 호출 실패는 `LLM_ERROR`, 없는 tool은 `UNKNOWN_TOOL`이다. 모든 호출은 `tool_logs`에 남는다.
 

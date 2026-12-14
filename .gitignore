@@ -16,6 +16,7 @@ ENV/
 node_modules/
 
 # Local databases & vector stores
+board.dbback
 *.db
 *.sqlite
 *.sqlite3
@@ -34,3 +35,6 @@ Thumbs.db
 # App runtime files
 chroma_data/
 .secret_key
+
+
+
