@@ -4,6 +4,7 @@ from app.utils.errors import not_found, bad_request, wrong_password
 from app.utils.password import hash_password, verify_password
 from app.utils.validation import require_text, require_password
 from . import tag_service
+from .search_sync import sync_post
 
 MAX_TITLE_LEN = 200
 MAX_AUTHOR_LEN = 50
@@ -107,6 +108,7 @@ def create_post(author_name: str, password: str,
     post.tags = tag_service.get_or_create_tags(tags or [])
     db.session.add(post)
     db.session.commit()  # 새 태그도 글과 함께 한 번에 저장
+    sync_post(post.post_id)
     return post
 
 
@@ -127,6 +129,7 @@ def update_post(post_id: int, password: str, title: str | None = None,
         post.tags = tag_service.get_or_create_tags(tags)
 
     db.session.commit()
+    sync_post(post.post_id)
     return post
 
 
@@ -137,6 +140,7 @@ def delete_post(post_id: int, password: str) -> None:
     _check_password(post, password)
     post.soft_delete()
     db.session.commit()
+    sync_post(post_id)  # 검색 결과에서 빠지도록 청크 삭제
 
 
 def verify_post_password(post_id: int, password: str) -> bool:
@@ -169,4 +173,5 @@ def accept_comment(post_id: int, comment_id: int, password: str) -> Post:
 
     post.accepted_comment_id = comment_id
     db.session.commit()
+    sync_post(post_id)  # 채택 답변이 답변 청크 맨 앞으로
     return post

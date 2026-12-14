@@ -8,7 +8,7 @@ def index_post(post_id: int) -> int:
     """글 1개를 벡터 DB 에 MySQL 현재 상태대로 맞춘다 → 저장한 청크 개수 반환
     - 글이 없거나 삭제됨: 벡터 DB 에서 그 글 청크 삭제
     - 살아 있는 글: build_chunks → embed → (기존 것 삭제 후) upsert
-    post_service.create/update/delete, comment_service.create 에서 호출 (앱 컨텍스트 필요)
+    services/search_sync.sync_post 를 거쳐 글·댓글 작성/수정/삭제, 채택 직후 호출 (앱 컨텍스트 필요)
     """
     # 1. 글 가져오기 (없으면 None)
     post = db.session.get(Post, post_id)

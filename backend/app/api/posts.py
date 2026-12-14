@@ -1,4 +1,4 @@
-from flask import Blueprint, request
+from flask import Blueprint, current_app, request
 from app.services import post_service
 from app.serializers import post_to_summary, post_to_detail
 from app.utils.pagination import get_page_args, paginate_response
@@ -35,6 +35,30 @@ def create_post():
         tags=data.get("tags")
     )
     return post_to_detail(post), 201
+
+
+@bp.get("/similar")
+def similar_posts():
+    """GET /api/posts/similar?q=질문&tag=pintos&size=5&exclude=12
+    글쓰기 화면의 "비슷한 질문" 추천 (RAG 의미 검색)
+    - exclude: 수정 중인 자기 글은 결과에서 뺌
+    - 검색이 실패해도(API 키 없음 등) 글쓰기는 계속할 수 있게 빈 목록 반환
+    """
+    q = (request.args.get("q") or "").strip()
+    tag = request.args.get("tag") or None
+    size = min(request.args.get("size", 5, type=int), 10)
+    exclude = request.args.get("exclude", type=int)
+    if len(q) < 2:
+        return {"items": []}
+    try:
+        # 맨 위에서 import 하면 키 없는 환경에서 서버가 안 뜸 (genai.Client 초기화)
+        from app.ai.rag.retriever import search_similar
+        items = search_similar(q, top_k=size + 1, tag=tag)  # exclude 로 하나 빠질 수 있어서 +1
+    except Exception:
+        current_app.logger.exception("비슷한 질문 검색 실패")
+        return {"items": []}
+    items = [it for it in items if it["post_id"] != exclude][:size]
+    return {"items": items}
 
 
 @bp.get("/<int:post_id>")

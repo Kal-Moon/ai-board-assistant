@@ -14,7 +14,7 @@ from pathlib import Path
 
 from app import create_app
 from app.models import Post
-from app.services import comment_service, post_service
+from app.services import comment_service, post_service, search_sync
 
 DEFAULT_SEED = Path(__file__).resolve().parents[2] / "data" / "seed_posts.json"
 
@@ -88,6 +88,8 @@ def main():
             print("  처음부터: schema.sql 다시 실행 후 재시도 / 그래도 추가: --force")
             return
 
+        # 글/댓글/채택마다 자동 인덱싱하면 글 하나에 API 를 여러 번 부름 → 끄고 마지막에 한 번에
+        search_sync.AUTO_INDEX = False
         counts = seed_posts(data)
         print(f"MySQL 적재 완료: 글 {counts['posts']}개, 댓글 {counts['comments']}개, "
               f"대댓글 {counts['replies']}개, 채택 {counts['accepted']}개")
@@ -96,7 +98,7 @@ def main():
             print("인덱싱은 건너뜀. 나중에: python -m app.ai.rag.indexer")
             return
 
-        # 서비스에 자동 인덱싱을 붙이기 전이라 여기서 한 번에 인덱싱
+        # 자동 인덱싱을 꺼 뒀으므로 여기서 한 번에 인덱싱
         from app.ai.rag import indexer
         result = indexer.reindex_all()
         print(f"벡터 DB 인덱싱 완료: 글 {result['posts']}개 → 청크 {result['chunks']}개")

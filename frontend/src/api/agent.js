@@ -5,7 +5,9 @@ export async function requestAiAnswer(postId) {
   throw new Error('TODO: requestAiAnswer')
 }
 
-// TODO(D2): 글 작성 중 "비슷한 질문" 추천
-export async function fetchSimilarPosts(query) {
-  throw new Error('TODO: fetchSimilarPosts')
+// 글 작성 중 "비슷한 질문" 추천 (RAG 의미 검색)
+// options: { exclude: 수정 중인 글 id, size } → [{ post_id, title, snippet, score }]
+export async function fetchSimilarPosts(query, { exclude, size } = {}) {
+  const res = await client.get('/posts/similar', { params: { q: query, exclude, size } })
+  return res.data.items
 }

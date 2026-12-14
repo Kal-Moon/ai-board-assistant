@@ -3,6 +3,7 @@ from app.models import Comment, Post
 from app.utils.errors import not_found, bad_request, wrong_password
 from app.utils.password import hash_password, verify_password
 from app.utils.validation import require_text, require_password
+from .search_sync import sync_post
 
 MAX_AUTHOR_LEN = 50
 MAX_CONTENT_LEN = 5000
@@ -77,6 +78,7 @@ def create_comment(post_id: int, author_name: str, password: str,
     )
     db.session.add(comment)
     db.session.commit()
+    sync_post(post_id)  # 답변 청크에 새 댓글 반영
     return comment
 
 
@@ -86,6 +88,7 @@ def update_comment(comment_id: int, password: str, content: str) -> Comment:
     _check_password(comment, password)
     comment.content = require_text(content, "내용", MAX_CONTENT_LEN)
     db.session.commit()
+    sync_post(comment.post_id)
     return comment
 
 
@@ -104,6 +107,7 @@ def delete_comment(comment_id: int, password: str) -> None:
 
     comment.soft_delete()
     db.session.commit()
+    sync_post(comment.post_id)
 
 
 # ---------- 좋아요 ----------

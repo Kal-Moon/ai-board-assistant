@@ -80,9 +80,9 @@ VS Code 에서는 검색창에 `TODO(D1` 을 입력하면 됩니다.
 - [o] 컴포넌트: PasswordModal, CommentItem/Form/List, PostForm, Pagination, TagInput
 
 ### D2: RAG
-- [ ] `ai/llm/client.py` embed
-- [ ] `ai/rag/` chunker → vector_store → indexer → retriever
-- [ ] post/comment service 에서 인덱싱 호출, 글 작성 화면 "비슷한 질문"
+- [o] `ai/llm/client.py` embed
+- [o] `ai/rag/` chunker → vector_store → indexer → retriever
+- [o] post/comment service 에서 인덱싱 호출, 글 작성 화면 "비슷한 질문"
 
 ### D3: Agent
 - [ ] `ai/agent/` tools → runner → prompts/system.md

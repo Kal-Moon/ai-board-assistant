@@ -1,13 +1,17 @@
 // 작성/수정 공용 폼
 // props: initialValues, mode('create' | 'edit'), onSubmit(values) → Promise (실패하면 폼에 에러 표시), onCancel?
 // 필드: 작성자명(create 만), 비밀번호(create 만), 제목, 내용, 태그
-// TODO(D2): 제목 입력이 멈추면(debounce) fetchSimilarPosts 로 "비슷한 질문" 보여주기
-import { useState } from 'react'
+// 제목 입력이 멈추면(debounce) fetchSimilarPosts 로 "비슷한 질문" 보여주기
+import { useEffect, useState } from 'react'
+import { fetchSimilarPosts } from '../../api/agent'
 import { getSavedAuthor } from '../../utils/storage'
 import TagInput from '../common/TagInput.jsx'
+import SimilarPosts from './SimilarPosts.jsx'
 
 const MAX_TITLE_LEN = 200
 const MIN_PASSWORD_LEN = 4
+const SIMILAR_DEBOUNCE_MS = 600 // 타이핑이 이만큼 멈추면 검색 (매 글자마다 API 부르지 않게)
+const SIMILAR_MIN_LEN = 5       // 너무 짧은 제목은 검색해도 의미 없음
 
 export default function PostForm({ initialValues = {}, mode, onSubmit, onCancel }) {
   const isEdit = mode === 'edit'
@@ -20,6 +24,26 @@ export default function PostForm({ initialValues = {}, mode, onSubmit, onCancel 
   }))
   const [error, setError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
+  const [similar, setSimilar] = useState([])
+
+  // 제목이 바뀌고 SIMILAR_DEBOUNCE_MS 동안 그대로면 비슷한 질문 검색
+  useEffect(() => {
+    const query = values.title.trim()
+    if (query.length < SIMILAR_MIN_LEN) {
+      setSimilar([])
+      return
+    }
+    let stale = false // 다음 입력이 오면 이전 요청 응답은 버림 (늦게 온 옛 결과가 덮어쓰지 않게)
+    const timer = setTimeout(() => {
+      fetchSimilarPosts(query, { exclude: initialValues.post_id })
+        .then((items) => { if (!stale) setSimilar(items) })
+        .catch(() => { if (!stale) setSimilar([]) }) // 추천은 부가 기능이라 실패해도 조용히
+    }, SIMILAR_DEBOUNCE_MS)
+    return () => {
+      stale = true
+      clearTimeout(timer)
+    }
+  }, [values.title, initialValues.post_id])
 
   // 입력 하나 바꾸기: set('title')(e) 형태로 onChange 에 연결
   const set = (key) => (e) => setValues((v) => ({ ...v, [key]: e.target.value }))
@@ -76,6 +100,8 @@ export default function PostForm({ initialValues = {}, mode, onSubmit, onCancel 
         제목
         <input value={values.title} onChange={set('title')} maxLength={MAX_TITLE_LEN} placeholder="무엇이 궁금한가요?" />
       </label>
+
+      <SimilarPosts items={similar} />
 
       <label>
         내용
