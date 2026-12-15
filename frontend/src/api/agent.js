@@ -7,6 +7,14 @@ export async function requestAiAnswer(postId) {
   return res.data
 }
 
+// 챗봇에게 질문 → { answer, sources, source_posts: [{ post_id, title }], tool_source }
+// history: 이전 대화 [{ role: 'user' | 'model', content }] (서버는 기억하지 않으므로 매번 같이 보냄)
+// 에이전트가 검색 → 글 읽기 → 답변을 여러 번 오가고, AI 가 붐비면 더 느려져서 timeout 을 넉넉하게 (3분)
+export async function sendChat(message, history) {
+  const res = await client.post('/agent/chat', { message, history }, { timeout: 180000 })
+  return res.data
+}
+
 // 글 작성 중 "비슷한 질문" 추천 (RAG 의미 검색)
 // options: { exclude: 수정 중인 글 id, size } → [{ post_id, title, snippet, score }]
 export async function fetchSimilarPosts(query, { exclude, size } = {}) {

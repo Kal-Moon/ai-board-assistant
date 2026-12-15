@@ -46,11 +46,11 @@ def run(user_message: str, history: list[dict] | None = None) -> dict:
     messages = history + [user]
     for step in range(MAX_STEPS):
         resp = llm.chat(messages, system=SYSTEM_PROMPT, tools=TOOLS)
-        도구 호출 없으면 → return {"answer": ..., "sources": [참고한 post_id 들]}
+        도구 호출 없으면 → return {"answer": ..., "sources": [참고한 post_id 들], "source_posts": [...], ...}
         도구 호출 있으면 → run_tool 실행 → 결과를 messages 에 추가
     """
     message = (history or []) + [{"role": "user", "content": user_message}]
-    sources = set()
+    sources = {}  # get_post 로 실제로 읽은 글: post_id → 제목 (제목은 챗봇 화면의 근거 링크에 씀)
     last_message = "더 이상 도구를 쓸 수 없어. 지금까지 찾은 내용만으로 답해. 근거가 부족하면 부족하다고 밝혀"
     available_tools, execute, tool_source = _select_tools()  # 로컬 or MCP (이번 실행 내내 고정)
 
@@ -62,7 +62,7 @@ def run(user_message: str, history: list[dict] | None = None) -> dict:
 
         resp = llm.chat(messages=message, system=SYSTEM_PROMPT, tools=tools)
         if not resp["tool_calls"]:
-            return {"answer": resp["text"], "sources": sorted(sources), "tool_source": tool_source}
+            return _result(resp["text"], sources, tool_source)
 
         message.append({"role": "model", "tool_calls":resp["tool_calls"]})
 
@@ -71,10 +71,24 @@ def run(user_message: str, history: list[dict] | None = None) -> dict:
             if call["name"] == "get_post":
                 data = json.loads(result)
                 if "error" not in data:
-                    sources.add(data["post_id"])
+                    sources[data["post_id"]] = data.get("title", "")
             message.append({"role": "tool", "name": call["name"], "result": result, "id": call["id"]})
 
-    return{"answer": None, "sources": sorted(sources), "tool_source": tool_source}
+    return _result(None, sources, tool_source)
+
+
+def _result(answer: str | None, sources: dict, tool_source: str) -> dict:
+    """run() 이 돌려주는 모양 (return 하는 곳이 두 군데라 한 곳에서 만든다)
+    - sources      : 근거로 읽은 글 번호 [1, 6]                 → answer_post 의 "참고한 글: #1, #6"
+    - source_posts : 같은 글들의 번호 + 제목 [{post_id, title}] → 챗봇 화면의 근거 링크
+    """
+    ids = sorted(sources)
+    return {
+        "answer": answer,
+        "sources": ids,
+        "source_posts": [{"post_id": i, "title": sources[i]} for i in ids],
+        "tool_source": tool_source,
+    }
 
     
 

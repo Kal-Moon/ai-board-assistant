@@ -1,9 +1,13 @@
 import base64
+import logging
+import math
 
 from google import genai
 from google.genai import errors, types
 from app.config import Config
 from app.utils.errors import ApiError
+
+logger = logging.getLogger(__name__)
 
 client = genai.Client()
 
@@ -93,7 +97,16 @@ def chat(messages: list[dict], system: str | None = None, tools: list[dict] | No
     except errors.APIError as e:
         # Gemini 쪽 에러(503 과부하, 404 모델 없음 등)를 우리 ApiError 로 바꿔 던진다
         # → utils/errors.py 핸들러가 {"error": "AI_UNAVAILABLE", ...} 503 JSON 으로 응답 (라우트는 try 불필요)
-        # from e: 원래 Gemini 에러를 원인으로 연결해 둬서 로그에서 진짜 이유를 볼 수 있다
+        # from e: 원래 Gemini 에러를 원인으로 연결해 둔다
+        # 에러 핸들러는 원인을 출력하지 않으므로 여기서 로그를 남긴다 (429 한도 초과인지 503 과부하인지 구분용)
+        logger.warning("Gemini API 오류 %s %s: %s", e.code, e.status, e.message)
+        if e.code == 429:
+            # 무료 등급 한도: 모델별로 분당 5회 + 하루 20회. 에이전트 답변 1번에 LLM 을 3~4번 부르므로 금방 걸림
+            wait = _retry_after_seconds(e)
+            if wait and wait > 120:  # 몇 분 넘게 기다리라고 하면 분당 한도가 아니라 하루 한도
+                when = f"약 {round(wait / 3600)}시간" if wait >= 3600 else f"약 {math.ceil(wait / 60)}분"
+                raise ApiError(429, "AI_RATE_LIMITED", f"오늘 AI 사용 한도를 다 썼어요. {when} 뒤에 다시 쓸 수 있어요.") from e
+            raise ApiError(429, "AI_RATE_LIMITED", "AI 요청 한도를 넘었어요. 1분쯤 뒤에 다시 시도해주세요.") from e
         raise ApiError(503, "AI_UNAVAILABLE", "AI가 지금 바빠요. 잠시 후 다시 시도해주세요.") from e
 
     # 첫 번째 후보의 parts 에서 텍스트와 tool 호출을 골라낸다
@@ -113,6 +126,20 @@ def chat(messages: list[dict], system: str | None = None, tools: list[dict] | No
             texts.append(p.text)
 
     return {"text": "".join(texts) or None, "tool_calls": tool_calls}
+
+def _retry_after_seconds(e: errors.APIError) -> float | None:
+    """429 응답에 들어 있는 "몇 초 뒤에 다시 시도하라"(RetryInfo.retryDelay, 예: "60709s") → 초. 없으면 None
+    e.details = {"error": {"details": [{"@type": "...RetryInfo", "retryDelay": "60709s"}, ...]}}
+    """
+    details = e.details.get("error", {}).get("details", []) if isinstance(e.details, dict) else []
+    for item in details:
+        if item.get("@type", "").endswith("RetryInfo"):
+            try:
+                return float(str(item.get("retryDelay", "")).rstrip("s"))
+            except ValueError:
+                return None
+    return None
+
 
 def embed(texts: list[str], for_query: bool = False) -> list[list[float]]:
     """텍스트 목록 → 임베딩 벡터 목록 (입력과 같은 개수, 같은s 순서)
