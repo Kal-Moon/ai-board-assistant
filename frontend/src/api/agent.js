@@ -9,9 +9,12 @@ export async function requestAiAnswer(postId) {
 
 // 챗봇에게 질문 → { answer, sources, source_posts: [{ post_id, title }], tool_source }
 // history: 이전 대화 [{ role: 'user' | 'model', content }] (서버는 기억하지 않으므로 매번 같이 보냄)
+// postId : 지금 보고 있는 글 번호 (상세 페이지에서만). 서버가 글 내용을 질문 앞에 붙여서 "이 글" 을 알아들음
 // 에이전트가 검색 → 글 읽기 → 답변을 여러 번 오가고, AI 가 붐비면 더 느려져서 timeout 을 넉넉하게 (3분)
-export async function sendChat(message, history) {
-  const res = await client.post('/agent/chat', { message, history }, { timeout: 180000 })
+export async function sendChat(message, history, postId) {
+  const body = { message, history }
+  if (postId) body.post_id = postId
+  const res = await client.post('/agent/chat', body, { timeout: 180000 })
   return res.data
 }
 

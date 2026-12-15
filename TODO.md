@@ -87,7 +87,7 @@ VS Code 에서는 검색창에 `TODO(D1` 을 입력하면 됩니다.
 ### D3: Agent
 - [o] `ai/agent/` tools → runner → prompts/system.md
 - [o] `api/agent.py` 등록, 프론트 AiAnswerButton, AI 댓글 근거 표시
-- [o] 챗봇 사이드 패널 `ChatPanel` (접기/펼치기, 대화 유지, 근거 글 링크)
+- [o] 챗봇 사이드 패널 `ChatPanel` (접기/펼치기, 대화 유지, 근거 글 링크, 상세 페이지에선 그 글을 맥락으로)
 
 ### D4: MCP
 - [o] `mcp_server/server.py` 도구 구현

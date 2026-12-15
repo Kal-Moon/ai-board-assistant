@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "system.md").read_text(encoding="utf-8")
 
 MAX_STEPS = 6
+MAX_CONTEXT_LEN = 1500  # 챗봇에 붙이는 "지금 보는 글" 본문 최대 글자 수 (길면 앞부분만)
 
 
 def _select_tools():
@@ -91,6 +92,26 @@ def _result(answer: str | None, sources: dict, tool_source: str) -> dict:
     }
 
     
+
+
+def with_post_context(user_message: str, post_id: int) -> str:
+    """챗봇: 사용자가 지금 보고 있는 글을 질문 앞에 붙인다 → "이 글" 이 무슨 글인지 LLM 이 알 수 있게
+
+    - 없거나 삭제된 글이면 post_service 가 404 를 던진다 (LLM 을 부르기 전에 끝남)
+    - 조회수는 안 올림. 본문이 길면 앞부분만 (댓글·답변은 필요하면 LLM 이 get_post 로 읽음)
+    - 대화 기록(history)에는 사용자가 친 원래 질문만 남는다 (프론트가 들고 있음)
+    """
+    post = post_service.get_post(post_id=post_id, increase_view=False)
+    content = post.content
+    if len(content) > MAX_CONTEXT_LEN:
+        content = content[:MAX_CONTEXT_LEN] + "..."
+    return (
+        f"[사용자가 지금 보고 있는 글 #{post_id}]\n"
+        f"제목: {post.title}\n"
+        f"본문: {content}\n"
+        f"(질문의 \"이 글\"은 위 글이다. 이 글에 달린 답변이 필요하면 get_post 로 읽어라)\n\n"
+        f"[질문]\n{user_message}"
+    )
 
 
 def answer_post(post_id: int):

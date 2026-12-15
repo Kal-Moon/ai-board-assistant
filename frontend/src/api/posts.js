@@ -7,9 +7,10 @@ export async function fetchPosts(params) {
   return res.data
 }
 
-// 조회수 +1 됨 → 상세 페이지 진입 시 한 번만 호출
-export async function fetchPost(postId) {
-  const res = await client.get(`/posts/${postId}`)
+// 기본은 조회수 +1 → 상세 페이지 진입 시 한 번만 호출
+// countView: false 면 조회수 안 올림 (챗봇 패널이 "지금 보는 글" 제목만 가져올 때)
+export async function fetchPost(postId, { countView = true } = {}) {
+  const res = await client.get(`/posts/${postId}`, { params: countView ? undefined : { count_view: 0 } })
   return res.data
 }
 
