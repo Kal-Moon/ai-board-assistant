@@ -189,7 +189,7 @@ tools: ['search_posts', 'get_post', 'summarize_thread', 'suggest_tags', 'detect_
 
 없는 prompt, 빠진 필수 인자, 숫자가 아닌 `post_id`는 MCP 오류(`-32602`)로 거절합니다. `mcp_client.py`가 prompt 목록, 받은 내용, 세 가지 거절을 확인합니다.
 
-**MCP resource** (`mcp_server.py`의 `list_resources`, `read_resource`): 앱이나 사용자가 대화에 자료로 붙이는 읽기 전용 글입니다. 글 하나가 주소 `board://posts/{id}` 하나이고, 읽으면 `get_post` tool과 같은 본문과 댓글(JSON)이 나옵니다. 숨긴 글은 tool처럼 없는 글로 봅니다.
+**MCP resource** (`mcp_server.py`의 `list_resources`, `read_resource`): 앱이나 사용자가 대화에 자료로 붙이는 읽기 전용 글입니다. 글 하나가 주소 `board://posts/{id}` 하나이고, 읽으면 `get_post` tool과 같은 본문과 댓글(JSON)이 나옵니다. `call_tool()`을 거치므로 숨긴 글은 tool처럼 없는 글로 보고, 읽은 기록도 `tool_logs`에 남습니다.
 
 | 요청 | 결과 |
 |---|---|
@@ -197,7 +197,7 @@ tools: ['search_posts', 'get_post', 'summarize_thread', 'suggest_tags', 'detect_
 | `resources/templates/list` | `board://posts/{post_id}` 한 개 |
 | `resources/read` | 글 하나. 없는 글, 숫자가 아닌 번호, 다른 주소는 `-32602`로 거절 |
 
-글이 1만 개라 목록을 한 번에 보내지 않습니다. `mcp_client.py`가 두 쪽이 겹치지 않는지, 글 읽기, 네 가지 거절, 잘못된 cursor를 확인합니다.
+글이 1만 개라 목록을 한 번에 보내지 않습니다. `mcp_client.py`는 최신 스펙(2026-07-28)의 연결 방식(`initialize` 대신 `server/discover`)으로 서버에 붙고, 두 쪽이 겹치지 않는지, 글 읽기, 네 가지 거절, 잘못된 cursor를 확인합니다.
 
 **외부 AI 앱에 연결하기**: 리포 루트의 `.mcp.json`에 서버 설정이 있습니다. Claude Code로 이 폴더를 열고 `board-helper` 사용을 허용하면, "게시판에서 문맥 교환 글 찾아 줘"처럼 요청할 수 있습니다. prompt는 `/mcp__board-helper__weekly_report`처럼 슬래시 명령으로 고를 수 있습니다. 이때 게시글 내용이 그 AI 앱으로도 전송됩니다.
 

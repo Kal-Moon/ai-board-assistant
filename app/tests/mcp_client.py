@@ -12,13 +12,17 @@ from mcp.types import INVALID_PARAMS, PaginatedRequestParams
 
 sys.stdout.reconfigure(encoding="utf-8")  # Windows에서 한글 출력이 깨지지 않게
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import db  # noqa: E402  서버가 남긴 tool_logs를 같은 DB에서 확인
 
 
 async def main():
     params = StdioServerParameters(command=sys.executable, args=[os.path.join(ROOT, "mcp_server.py")],
                                    cwd=ROOT, env={**os.environ, "PYTHONUTF8": "1"})
     async with stdio_client(params) as (read, write), ClientSession(read, write) as s:
-        await s.initialize()
+        await s.discover()  # 2026-07-28 스펙: initialize 인사 대신 server/discover, 이후 요청마다 버전을 담아 보냄
+        assert s.protocol_version == "2026-07-28", s.protocol_version
+        print("protocol:", s.protocol_version)
         tools = (await s.list_tools()).tools
         print("tools:", [t.name for t in tools])
         limit = next(t for t in tools if t.name == "search_posts").input_schema["properties"]["limit"]
@@ -54,6 +58,8 @@ async def main():
         uri = page1.resources[0].uri
         post = json.loads((await s.read_resource(uri)).contents[0].text)
         assert uri == f"board://posts/{post['id']}" and "comments" in post
+        last = db.recent_logs("tool_logs", 1)[0]
+        assert (last["tool"], json.loads(last["input"])) == ("get_post", {"post_id": post["id"]})  # resource 읽기도 기록됨
         print(f"> read_resource {uri} -> [#{post['id']}] {post['title']} (댓글 {len(post['comments'])}개)")
         for bad in ["board://posts/99999", "board://posts/abc", "board://posts/²", "file:///etc/passwd"]:
             try:

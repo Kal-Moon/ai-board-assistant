@@ -15,7 +15,7 @@ import anyio
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
-from mcp.types import (INVALID_PARAMS, CallToolResult, GetPromptResult, ListPromptsResult, ListResourcesResult,
+from mcp.types import (INTERNAL_ERROR, INVALID_PARAMS, CallToolResult, GetPromptResult, ListPromptsResult, ListResourcesResult,
                        ListResourceTemplatesResult, ListToolsResult, Prompt, PromptArgument, PromptMessage,
                        ReadResourceResult, Resource, ResourceTemplate, TextContent, TextResourceContents, Tool,
                        ToolAnnotations)
@@ -103,12 +103,13 @@ async def read_resource(_ctx, params):
     post_id = params.uri.removeprefix(POST_URI)
     if not (params.uri.startswith(POST_URI) and _positive_int(post_id)):
         raise MCPError(INVALID_PARAMS, f"없는 resource: {params.uri}")
-    try:
-        post = await anyio.to_thread.run_sync(mcp_tools.get_post, int(post_id))
-    except mcp_tools.ToolError as e:
-        raise MCPError(INVALID_PARAMS, e.message)  # 2026-07-28 스펙: resource 없음은 -32602
+    # call_tool을 거쳐야 tool과 같은 검증을 받고 tool_logs에도 남는다
+    out = await anyio.to_thread.run_sync(mcp_tools.call_tool, "get_post", {"post_id": int(post_id)})
+    if not out["ok"]:  # 2026-07-28 스펙: resource 없음은 -32602
+        code = INVALID_PARAMS if out["error"]["code"] == "NOT_FOUND" else INTERNAL_ERROR
+        raise MCPError(code, out["error"]["message"])
     return ReadResourceResult(contents=[TextResourceContents(uri=params.uri, mime_type="application/json",
-                                                             text=json.dumps(post, ensure_ascii=False))])
+                                                             text=json.dumps(out["result"], ensure_ascii=False))])
 
 
 server = Server("board-helper", on_list_tools=list_tools, on_call_tool=call_tool,
