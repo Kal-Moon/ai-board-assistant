@@ -1,11 +1,14 @@
-"""MCP 서버를 stdio로 띄우고 실제 MCP 프로토콜로 tool 목록 조회 + 호출, prompt 목록 조회 + 받기. 실행: python app/tests/mcp_client.py"""
+"""MCP 서버를 stdio로 띄우고 실제 MCP 프로토콜로 tool 목록 조회 + 호출, prompt 목록 조회 + 받기,
+resource 목록(쪽 나눔) + 읽기. 실행: python app/tests/mcp_client.py"""
 import asyncio
+import json
 import os
 import sys
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import MCPError
+from mcp.types import INVALID_PARAMS, PaginatedRequestParams
 
 sys.stdout.reconfigure(encoding="utf-8")  # Windows에서 한글 출력이 깨지지 않게
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -40,6 +43,30 @@ async def main():
                 raise AssertionError(f"{name} {args}가 통과함")
             except MCPError as e:  # 잘못된 인자는 MCP 오류로 거절
                 print(f"> get_prompt {name} {args} -> {e.message}")
+
+        page1 = await s.list_resources()
+        page2 = await s.list_resources(params=PaginatedRequestParams(cursor=page1.next_cursor))
+        assert len(page1.resources) == 50 and page1.next_cursor == "50"  # 글 1만 개를 한 번에 보내지 않는다
+        assert not {r.uri for r in page1.resources} & {r.uri for r in page2.resources}
+        print("\nresources:", [r.title for r in page1.resources[:3]], "... next_cursor", page1.next_cursor)
+        templates = (await s.list_resource_templates()).resource_templates
+        assert [t.uri_template for t in templates] == ["board://posts/{post_id}"]
+        uri = page1.resources[0].uri
+        post = json.loads((await s.read_resource(uri)).contents[0].text)
+        assert uri == f"board://posts/{post['id']}" and "comments" in post
+        print(f"> read_resource {uri} -> [#{post['id']}] {post['title']} (댓글 {len(post['comments'])}개)")
+        for bad in ["board://posts/99999", "board://posts/abc", "board://posts/²", "file:///etc/passwd"]:
+            try:
+                await s.read_resource(bad)
+                raise AssertionError(f"{bad}가 통과함")
+            except MCPError as e:
+                assert e.code == INVALID_PARAMS
+                print(f"> read_resource {bad} -> {e.message}")
+        try:
+            await s.list_resources(params=PaginatedRequestParams(cursor="abc"))
+            raise AssertionError("잘못된 cursor가 통과함")
+        except MCPError as e:
+            print(f"> list_resources cursor=abc -> {e.message}")
 
 
 asyncio.run(main())

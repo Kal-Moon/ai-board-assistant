@@ -49,7 +49,7 @@ Windows에서 한글 출력이 깨지면 `$env:PYTHONUTF8 = "1"`을 먼저 설�
 
 ```bash
 python app/tests/test_tools.py      # tool 검증/오류/로그, Agent 가드, 분류 (임시 DB, API 키 불필요)
-python app/tests/mcp_client.py      # 실제 MCP 프로토콜(stdio)로 tool 목록 조회 + 호출, prompt 확인
+python app/tests/mcp_client.py      # 실제 MCP 프로토콜(stdio)로 tool 목록 조회 + 호출, prompt·resource 확인
 python app/tests/run_questions.py   # 테스트 질문 5개 + 통합 시나리오 -> app/tests/results.md (임시 DB 사용)
 python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 검색 성능 비교 (--embedding: 의미 임베딩)
 ```
@@ -188,6 +188,16 @@ tools: ['search_posts', 'get_post', 'summarize_thread', 'suggest_tags', 'detect_
 | `moderation` | 없음 | 운영자 보조 |
 
 없는 prompt, 빠진 필수 인자, 숫자가 아닌 `post_id`는 MCP 오류(`-32602`)로 거절합니다. `mcp_client.py`가 prompt 목록, 받은 내용, 세 가지 거절을 확인합니다.
+
+**MCP resource** (`mcp_server.py`의 `list_resources`, `read_resource`): 앱이나 사용자가 대화에 자료로 붙이는 읽기 전용 글입니다. 글 하나가 주소 `board://posts/{id}` 하나이고, 읽으면 `get_post` tool과 같은 본문과 댓글(JSON)이 나옵니다. 숨긴 글은 tool처럼 없는 글로 봅니다.
+
+| 요청 | 결과 |
+|---|---|
+| `resources/list` | 최신 글 50개씩. 다음 쪽은 `next_cursor`(다음 시작 위치)로 받음 |
+| `resources/templates/list` | `board://posts/{post_id}` 한 개 |
+| `resources/read` | 글 하나. 없는 글, 숫자가 아닌 번호, 다른 주소는 `-32602`로 거절 |
+
+글이 1만 개라 목록을 한 번에 보내지 않습니다. `mcp_client.py`가 두 쪽이 겹치지 않는지, 글 읽기, 네 가지 거절, 잘못된 cursor를 확인합니다.
 
 **외부 AI 앱에 연결하기**: 리포 루트의 `.mcp.json`에 서버 설정이 있습니다. Claude Code로 이 폴더를 열고 `board-helper` 사용을 허용하면, "게시판에서 문맥 교환 글 찾아 줘"처럼 요청할 수 있습니다. prompt는 `/mcp__board-helper__weekly_report`처럼 슬래시 명령으로 고를 수 있습니다. 이때 게시글 내용이 그 AI 앱으로도 전송됩니다.
 

@@ -5,6 +5,9 @@ tool의 설명, 입력 형식, 본체는 mcp_tools.py에 있고 여기서는 MCP
 
 prompt는 사용자가 직접 골라 쓰는 요청서다(Claude Code에서는 /mcp__board-helper__weekly_report).
 tool은 LLM이 언제 부를지 정하고, prompt는 사람이 언제 쓸지 정한다. 지시문은 Agent와 같은 agent.EXTRA를 쓴다.
+
+resource는 앱이나 사용자가 대화에 붙이는 읽기 전용 자료다. 글 하나가 board://posts/{id} 주소 하나다.
+글이 1만 개라 목록은 50개씩 나눠 주고(cursor = 다음 시작 위치), 숨긴 글은 tool처럼 없는 글로 본다.
 """
 import json
 
@@ -12,8 +15,10 @@ import anyio
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
-from mcp.types import (INVALID_PARAMS, CallToolResult, GetPromptResult, ListPromptsResult, ListToolsResult, Prompt,
-                       PromptArgument, PromptMessage, TextContent, Tool, ToolAnnotations)
+from mcp.types import (INVALID_PARAMS, CallToolResult, GetPromptResult, ListPromptsResult, ListResourcesResult,
+                       ListResourceTemplatesResult, ListToolsResult, Prompt, PromptArgument, PromptMessage,
+                       ReadResourceResult, Resource, ResourceTemplate, TextContent, TextResourceContents, Tool,
+                       ToolAnnotations)
 
 import agent
 import db
@@ -62,15 +67,54 @@ async def get_prompt(_ctx, params):
     if missing := [a for a, _, req in args if req and a not in given]:
         raise MCPError(INVALID_PARAMS, f"필수 인자가 없습니다: {', '.join(missing)}")
     post_id = given.get("post_id")
-    if post_id is not None and not (post_id.isdigit() and int(post_id) > 0):  # MCP는 prompt 인자를 문자열로 보낸다
+    if post_id is not None and not _positive_int(post_id):  # MCP는 prompt 인자를 문자열로 보낸다
         raise MCPError(INVALID_PARAMS, "post_id는 양의 정수여야 합니다")
     text = agent._system(intent, int(post_id) if post_id else None) + "\n\n요청: " + request.format(
         **{a: given.get(a, "(없음)") for a, _, _ in args})
     return GetPromptResult(description=desc, messages=[PromptMessage(role="user", content=TextContent(type="text", text=text))])
 
 
+POST_URI, PAGE = "board://posts/", 50
+
+
+def _positive_int(s):
+    return s.isascii() and s.isdigit() and int(s) > 0
+
+
+async def list_resources(_ctx, params):
+    cursor = params.cursor if params and params.cursor else "0"
+    if not (cursor.isascii() and cursor.isdigit()):
+        raise MCPError(INVALID_PARAMS, f"잘못된 cursor: {cursor}")
+    total, posts = await anyio.to_thread.run_sync(db.page_posts, "", PAGE, int(cursor))
+    nxt = int(cursor) + PAGE
+    return ListResourcesResult(
+        resources=[Resource(uri=f"{POST_URI}{p['id']}", name=f"post-{p['id']}", title=f"[#{p['id']}] {p['title']}",
+                            mime_type="application/json") for p in posts],
+        next_cursor=str(nxt) if nxt < total else None)
+
+
+async def list_resource_templates(_ctx, _params):
+    return ListResourceTemplatesResult(resource_templates=[
+        ResourceTemplate(name="post", uri_template=POST_URI + "{post_id}", mime_type="application/json",
+                         description="게시글 하나의 본문과 댓글 (예: board://posts/16)")])
+
+
+async def read_resource(_ctx, params):
+    post_id = params.uri.removeprefix(POST_URI)
+    if not (params.uri.startswith(POST_URI) and _positive_int(post_id)):
+        raise MCPError(INVALID_PARAMS, f"없는 resource: {params.uri}")
+    try:
+        post = await anyio.to_thread.run_sync(mcp_tools.get_post, int(post_id))
+    except mcp_tools.ToolError as e:
+        raise MCPError(INVALID_PARAMS, e.message)  # 2026-07-28 스펙: resource 없음은 -32602
+    return ReadResourceResult(contents=[TextResourceContents(uri=params.uri, mime_type="application/json",
+                                                             text=json.dumps(post, ensure_ascii=False))])
+
+
 server = Server("board-helper", on_list_tools=list_tools, on_call_tool=call_tool,
                 on_list_prompts=list_prompts, on_get_prompt=get_prompt,
+                on_list_resources=list_resources, on_list_resource_templates=list_resource_templates,
+                on_read_resource=read_resource,
                 instructions="정글 학습 게시판의 글을 찾고 읽는 도구. 글을 언급할 때는 [#id] 제목 형식을 쓴다.")
 
 
