@@ -17,8 +17,9 @@ export default function PostWritePage() {
   }
 
   const post = state?.post
+  // post_id: PostForm 이 "비슷한 질문" 검색에서 자기 글을 빼는 데 씀 (exclude)
   const initialValues = post
-    ? { title: post.title, content: post.content, tags: post.tags }
+    ? { post_id: post.post_id, title: post.title, content: post.content, tags: post.tags }
     : {}
 
   // 실패하면 throw → PostForm 이 에러를 표시

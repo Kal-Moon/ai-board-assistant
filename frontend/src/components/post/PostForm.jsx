@@ -25,19 +25,32 @@ export default function PostForm({ initialValues = {}, mode, onSubmit, onCancel 
   const [error, setError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [similar, setSimilar] = useState([])
+  // 'idle': 검색 안 함(제목이 짧음/실패) | 'loading': 검색 중 | 'done': 검색 끝 (결과가 0개일 수도 있음)
+  // → 결과가 없을 때 "검색 중"인지 "비슷한 글이 없는지" 구분해서 보여주려고 따로 둔다
+  const [similarStatus, setSimilarStatus] = useState('idle')
 
   // 제목이 바뀌고 SIMILAR_DEBOUNCE_MS 동안 그대로면 비슷한 질문 검색
   useEffect(() => {
     const query = values.title.trim()
     if (query.length < SIMILAR_MIN_LEN) {
       setSimilar([])
+      setSimilarStatus('idle')
       return
     }
     let stale = false // 다음 입력이 오면 이전 요청 응답은 버림 (늦게 온 옛 결과가 덮어쓰지 않게)
     const timer = setTimeout(() => {
+      setSimilarStatus('loading')
       fetchSimilarPosts(query, { exclude: initialValues.post_id })
-        .then((items) => { if (!stale) setSimilar(items) })
-        .catch(() => { if (!stale) setSimilar([]) }) // 추천은 부가 기능이라 실패해도 조용히
+        .then((items) => {
+          if (stale) return
+          setSimilar(items)
+          setSimilarStatus('done')
+        })
+        .catch(() => {
+          if (stale) return
+          setSimilar([]) // 추천은 부가 기능이라 실패하면 안내 없이 조용히 숨김
+          setSimilarStatus('idle')
+        })
     }, SIMILAR_DEBOUNCE_MS)
     return () => {
       stale = true
@@ -101,7 +114,7 @@ export default function PostForm({ initialValues = {}, mode, onSubmit, onCancel 
         <input value={values.title} onChange={set('title')} maxLength={MAX_TITLE_LEN} placeholder="무엇이 궁금한가요?" />
       </label>
 
-      <SimilarPosts items={similar} />
+      <SimilarPosts items={similar} status={similarStatus} />
 
       <label>
         내용

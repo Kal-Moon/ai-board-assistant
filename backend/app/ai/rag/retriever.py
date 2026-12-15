@@ -40,8 +40,10 @@ def search_similar(query: str, top_k: int = 5, tag: str | None = None, min_score
         post_id = chunk["metadata"]["post_id"]
         title = chunk["metadata"]["title"]
         text = chunk["document"]
-        if text.startswith("제목: "):
-            text = text.split("\n", 1)[1]
+        # 청크 맨 앞의 "제목: ..." / "태그: ..." 줄은 빼고 본문만 (제목은 화면에 따로 보이므로)
+        for label in ("제목: ", "태그: "):
+            if text.startswith(label):
+                text = text.partition("\n")[2]  # 첫 줄바꿈 뒤 전부 (줄바꿈이 없으면 "")
         if len(text) > 120:
             text = text[:120] + "..."
 
