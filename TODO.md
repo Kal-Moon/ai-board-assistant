@@ -85,12 +85,12 @@ VS Code 에서는 검색창에 `TODO(D1` 을 입력하면 됩니다.
 - [o] post/comment service 에서 인덱싱 호출, 글 작성 화면 "비슷한 질문"
 
 ### D3: Agent
-- [ ] `ai/agent/` tools → runner → prompts/system.md
-- [ ] `api/agent.py` 등록, 프론트 AiAnswerButton, AI 댓글 근거 표시
+- [o] `ai/agent/` tools → runner → prompts/system.md
+- [o] `api/agent.py` 등록, 프론트 AiAnswerButton, AI 댓글 근거 표시
 
 ### D4: MCP
-- [ ] `mcp_server/server.py` 도구 구현
-- [ ] `ai/mcp_client/` 연결 → Agent 에 도구 추가
+- [o] `mcp_server/server.py` 도구 구현
+- [o] `ai/mcp_client/` 연결 → Agent 에 도구 추가 (`USE_MCP=1`, 서버 꺼지면 로컬 도구로 대체)
 
 ### D5: 버그 수정 · 배포 · 발표
 
@@ -100,6 +100,7 @@ VS Code 에서는 검색창에 `TODO(D1` 을 입력하면 됩니다.
 |---|---|---|
 | GET | /api/posts?tag&q&sort&page&size | |
 | POST | /api/posts | author_name, password, title, content, tags[] |
+| GET | /api/posts/similar?q&tag&size&exclude | (RAG 의미 검색) |
 | GET | /api/posts/:id | |
 | PATCH | /api/posts/:id | password, (title, content, tags) |
 | DELETE | /api/posts/:id | password |
@@ -112,5 +113,7 @@ VS Code 에서는 검색창에 `TODO(D1` 을 입력하면 됩니다.
 | DELETE | /api/comments/:id | password |
 | POST | /api/comments/:id/like | |
 | GET | /api/tags | |
+| POST | /api/posts/:id/answer | (AI 답변 댓글 생성) |
+| POST | /api/chat | (Agent 대화) |
 
 에러 응답 형식: `{"error": "WRONG_PASSWORD", "message": "비밀번호가 일치하지 않습니다."}`

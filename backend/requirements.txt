@@ -8,4 +8,6 @@ python-dotenv>=1.0
 # D2: RAG
 google-genai>=3.9
 chromadb>=1.5
-# TODO(D4): MCP client (e.g. mcp)
+
+# D4: MCP client
+mcp<2                 # 2.x 에서 API 가 바뀜 (mcp_server 와 같은 버전대로)

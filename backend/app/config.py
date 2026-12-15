@@ -26,5 +26,7 @@ class Config:
     CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP") or 100)  # 이어지는 청크끼리 겹치는 글자 수
     CHUNK_MODE = os.getenv("CHUNK_MODE") or "split"       # split: 질문/답변 따로, single: 합쳐서
     MCP_SERVER_URL = os.getenv("MCP_SERVER_URL", "http://localhost:8001/mcp")
+    # 1 이면 Agent 가 MCP 서버의 도구를 씀. 서버에 못 붙으면 로컬 도구로 대체 (app/ai/agent/runner.py)
+    USE_MCP = os.getenv("USE_MCP", "0") == "1"
 
     EMBED_MODEL = os.getenv("EMBED_MODEL")

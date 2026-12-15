@@ -1,2 +1,2 @@
-mcp
+mcp<2  # 2.x 에서 FastMCP → MCPServer 로 바뀌고 API 가 달라짐. 코드가 v1(FastMCP) 기준
 httpx

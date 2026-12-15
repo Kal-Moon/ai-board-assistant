@@ -63,9 +63,13 @@ def similar_posts():
 
 @bp.get("/<int:post_id>")
 def get_post(post_id):
-    """GET /api/posts/<id>  (조회수 +1)
+    """GET /api/posts/<id>?count_view=0
+    - 기본: 조회수 +1
+    - count_view=0: 조회수 안 올림 (MCP 서버/Agent 가 글을 읽을 때)
     """
-    post = post_service.get_post(post_id=post_id)
+    # 쿼리스트링은 항상 문자열 → "0" 과 비교. 값이 없거나 "0" 이 아니면 기존처럼 +1
+    count_view = request.args.get("count_view", "1") != "0"
+    post = post_service.get_post(post_id=post_id, increase_view=count_view)
     return post_to_detail(post)
 
 
