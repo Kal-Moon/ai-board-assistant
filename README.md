@@ -3,7 +3,7 @@
 ## 1. 프로젝트 소개
 
 정글 학습 게시판(Flask + SQLite) 위에 **RAG · MCP · Agent**를 붙인 개인 프로젝트입니다.
-게시글 데이터가 검색(RAG), 도구 호출(MCP tool), 판단(Agent)에 어떻게 쓰이는지 보여 주는 것이 목표입니다.
+게시글 데이터가 검색(RAG), 외부 AI 앱 연결(MCP tool · prompt · resource), 판단(Agent)에 어떻게 쓰이는지 보여 주는 것이 목표입니다.
 
 ```text
 ai-board-assistant/
@@ -21,7 +21,7 @@ ai-board-assistant/
 | DB | SQLite (`posts`, `comments`, `tags`, `post_tags`, `tool_logs`, `agent_logs`, `embeddings`) |
 | LLM | Google Gemini (`google-genai` SDK, 기본 모델 `gemini-3.5-flash-lite`, 무료 등급) |
 | Embedding / Vector | **Gemini 의미 임베딩** (`gemini-embedding-001`) + numpy 코사인 유사도. 쓸 수 없으면 **로컬 TF-IDF** (한글 2-gram + 단어) |
-| MCP | `mcp` Python SDK 2.x 저수준 `Server` (stdio) |
+| MCP | `mcp` Python SDK 2.x 저수준 `Server` (stdio), 스펙 2026-07-28 (`server/discover`, 이전 `initialize` 방식도 받음) |
 
 ## 3. 실행 방법과 환경 변수
 
@@ -48,7 +48,7 @@ Windows에서 한글 출력이 깨지면 `$env:PYTHONUTF8 = "1"`을 먼저 설�
 테스트:
 
 ```bash
-python app/tests/test_tools.py      # tool 검증/오류/로그, Agent 가드, 분류 (임시 DB, API 키 불필요)
+python app/tests/test_tools.py      # tool 검증/오류/로그, Agent 가드, 분류, 목록 나누기 (임시 DB, API 키 불필요)
 python app/tests/mcp_client.py      # 실제 MCP 프로토콜(stdio)로 tool 목록 조회 + 호출, prompt·resource 확인
 python app/tests/run_questions.py   # 테스트 질문 5개 + 통합 시나리오 -> app/tests/results.md (임시 DB 사용)
 python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 검색 성능 비교 (--embedding: 의미 임베딩)
@@ -154,7 +154,17 @@ Seed 33개 (`data/seed_posts.json`, `python app/seed.py`로 적재) — 운영�
 - 사람이 만든 공개 질문(KorQuAD) 150개에서는 TF-IDF와 BM25가 97.3%, 의미 임베딩이 94.7%로 오차 범위 안이었습니다. 질문이 본문 단어를 그대로 쓰면 임베딩의 장점이 줄어듭니다.
 - 질문과 임베딩이 모두 Gemini 것이라 임베딩에 유리했을 수 있습니다. 이 시험의 질문과 스크립트는 리포에 넣지 않았습니다.
 
-## 8. MCP tool 목록 (`app/mcp_tools.py`, `app/mcp_server.py`)
+## 8. MCP tool 목록 (+ prompt · resource) (`app/mcp_tools.py`, `app/mcp_server.py`)
+
+MCP 서버가 내놓는 세 가지는 **누가 고르느냐**로 나뉩니다.
+
+| 종류 | 누가 고르나 | 이 서버 |
+|---|---|---|
+| tool | LLM이 필요할 때 부름 | 5개 (아래 표) |
+| prompt | 사용자가 목록에서 고름 | 4개 |
+| resource | 앱이나 사용자가 자료로 붙임 | 게시글 하나 = `board://posts/{id}` |
+
+**MCP tool**
 
 | Tool | 입력 | 역할 |
 |---|---|---|
@@ -197,9 +207,17 @@ tools: ['search_posts', 'get_post', 'summarize_thread', 'suggest_tags', 'detect_
 | `resources/templates/list` | `board://posts/{post_id}` 한 개 |
 | `resources/read` | 글 하나. 없는 글, 숫자가 아닌 번호, 다른 주소는 `-32602`로 거절 |
 
-글이 1만 개라 목록을 한 번에 보내지 않습니다. 웹 목록처럼 "몇 번째부터"(offset)로 나누면 쪽을 넘기는 사이 새 글이 올라올 때 본 글이 다시 나오므로, "이 글 다음부터" 읽는 키셋 방식(`db.posts_before`)을 씁니다. `test_tools.py`가 중간에 새 글을 넣어 offset은 밀리고 키셋은 밀리지 않는 것을 확인합니다. `mcp_client.py`는 최신 스펙(2026-07-28)의 연결 방식(`initialize` 대신 `server/discover`)으로 서버에 붙고, 두 쪽이 겹치지 않는지, 글 읽기, 네 가지 거절, 잘못된 cursor를 확인합니다.
+글이 1만 개라 목록을 한 번에 보내지 않습니다. 웹 목록처럼 "몇 번째부터"(offset)로 나누면 쪽을 넘기는 사이 새 글이 올라올 때 본 글이 다시 나오므로, "이 글 다음부터" 읽는 키셋 방식(`db.posts_before`)을 씁니다. `test_tools.py`가 중간에 새 글을 넣어 offset은 밀리고 키셋은 밀리지 않는 것을 확인합니다. `mcp_client.py`는 최신 스펙(2026-07-28)의 연결 방식(`initialize` 대신 `server/discover`)으로 서버에 붙고, 두 쪽(100개)이 최신순 목록과 빈틈없이 이어지는지, 글 읽기와 `tool_logs` 기록, 잘못된 주소 4가지와 잘못된 cursor 4가지 거절을 확인합니다.
 
-**외부 AI 앱에 연결하기**: 리포 루트의 `.mcp.json`에 서버 설정이 있습니다. Claude Code로 이 폴더를 열고 `board-helper` 사용을 허용하면, "게시판에서 문맥 교환 글 찾아 줘"처럼 요청할 수 있습니다. prompt는 `/mcp__board-helper__weekly_report`처럼 슬래시 명령으로 고를 수 있습니다. 이때 게시글 내용이 그 AI 앱으로도 전송됩니다.
+```
+protocol: 2026-07-28
+resources: ['[#31] 이번 주 AI 과제 진도 공유', ...] ... next_cursor 2026-11-18T01:52:29|9984
+> read_resource board://posts/31 -> [#31] 이번 주 AI 과제 진도 공유 (댓글 1개)
+> read_resource board://posts/99999 -> 게시글 #99999이(가) 없습니다
+> list_resources cursor=50 -> 잘못된 cursor: 50
+```
+
+**외부 AI 앱에 연결하기**: 리포 루트의 `.mcp.json`에 서버 설정이 있습니다. Claude Code로 이 폴더를 열고 `board-helper` 사용을 허용하면, "게시판에서 문맥 교환 글 찾아 줘"처럼 요청할 수 있습니다. prompt는 `/mcp__board-helper__weekly_report`처럼 슬래시 명령으로 고를 수 있습니다. resource는 `@board-helper:board://posts/31`처럼 `@`로 대화에 붙인다고 알려져 있습니다(테스트 클라이언트로만 확인함). 이때 게시글 내용이 그 AI 앱으로도 전송됩니다.
 
 ## 9. Agent 처리 흐름 (`app/agent.py`)
 
@@ -277,7 +295,7 @@ Agent 실행 결과 (Gemini `gemini-3.5-flash-lite`, tool 호출 순서: `detect
 | 4 | 논쟁이 심한 댓글이 있는지 봐줘 | Agent · 운영자 보조 | #23 탭 vs 스페이스에서 student20의 공격적 표현과 코치 중재를 찾아냄 (`search_posts`, `summarize_thread`, `get_post`) |
 | 5 | #16 게시글 댓글 흐름을 정리해줘 | Agent · 댓글 요약 | 질문 → 설명 → 반문 → 재사용성 답변 흐름, 분위기 "평온한 기술 Q&A" (`summarize_thread`, `get_post`) |
 
-`app/tests/test_tools.py`는 tool 입력 검증 8가지 오류, 로그 저장, 반복/횟수 가드, 요청 분류 6종, 임베딩 캐시와 TF-IDF 대체를 assert로 확인합니다 (LLM 없이 실행되므로 무료 한도를 쓰지 않음).
+`app/tests/test_tools.py`는 tool 입력 검증 8가지 오류, 로그 저장, 반복/횟수 가드, 요청 분류 6종, 임베딩 캐시와 TF-IDF 대체, 목록 나누기(쪽 사이에 새 글이 끼어들 때 offset은 밀리고 키셋은 안 밀림)를 assert로 확인합니다 (LLM 없이 실행되므로 무료 한도를 쓰지 않음).
 
 ## 12. 구현하며 배운 점
 
@@ -288,6 +306,9 @@ Agent 실행 결과 (Gemini `gemini-3.5-flash-lite`, tool 호출 순서: `detect
 - **SQLite 연결은 직접 닫아야 한다.** `with sqlite3.connect()`는 commit만 하고 close하지 않아서, Windows에서 서버가 켜져 있으면 `seed.py`가 `board.db`를 지우지 못했습니다. `db.conn()`을 commit + close까지 하는 contextmanager로 바꿨습니다.
 - **무료 API에는 하루 한도가 있다.** Gemini 무료 등급은 모델마다 하루 요청 수가 정해져 있어서(`gemini-3.5-flash`는 20회), Agent 테스트 몇 번 만에 429가 났습니다. 처음엔 분당 한도로 보고 재시도만 넣었는데, 오류 상세(`QuotaFailure`)를 읽고 하루 한도임을 알았습니다. 한도가 따로 잡히는 lite 모델로 바꾸고, 자체 테스트는 LLM 없이 돌게 했습니다. 한도 초과에도 fallback 덕분에 앱이 멈추지 않았습니다.
 - **LLM이 주는 tool 입력도 검증해야 한다.** Gemini는 정수 `16`을 `16.0`으로 보내기도 해서 입력 검증에서 걸렸습니다. Agent에서 정수형 float를 int로 되돌린 뒤 tool을 부르게 했습니다.
+- **목록을 나누는 방법은 쓰임새로 고른다.** 웹 목록은 "N쪽으로 바로 가기"가 필요해 offset을 쓰고, MCP resource 목록은 앞으로만 넘기므로 "이 글 다음부터" 읽는 키셋을 썼습니다. offset은 쪽을 넘기는 사이 새 글이 올라오면 본 글이 다시 나옵니다. 키셋은 정렬 순서(`created_at DESC, id DESC`)와 비교 조건을 같게 맞춰야 빠지거나 겹치는 글이 없습니다.
+- **MCP 스펙은 계속 바뀐다.** 2026-07-28 스펙에서 `initialize` 인사와 세션이 없어졌습니다. 서버(SDK 2.3)는 옛 방식과 새 방식을 둘 다 받았지만, 테스트가 옛 방식으로만 붙고 있어서 `server/discover`로 바꿨습니다. 테스트가 통과해도 **어느 버전으로 통과했는지**는 따로 확인해야 했습니다.
+- **클라이언트가 보내는 값은 숫자처럼 보여도 검사한다.** prompt 인자와 resource 주소는 글자로 옵니다. `"²".isdigit()`은 `True`인데 `int("²")`는 실패해서, `isascii()`도 함께 검사합니다.
 
 ## 13. 한계점과 개선 아이디어
 
@@ -300,4 +321,5 @@ Agent 실행 결과 (Gemini `gemini-3.5-flash-lite`, tool 호출 순서: `detect
 - 기준 점수(`LIMITS`)는 seed 데이터와 따로 만든 질문(실제 사용자 질문이 아님)으로만 정했습니다
 - 무료 등급 하루 한도 때문에 시연 중 많이 쓰면 fallback으로 바뀔 수 있습니다. → 유료 키 또는 응답 캐시
 - 게시글 속에 숨긴 명령(프롬프트 인젝션)은 모든 LLM 호출에 붙는 규칙(`llm.GUARD`)으로 줄이지만 **완전히 막지는 못합니다**. 글을 바꾸거나 지우는 tool이 없어 게시글은 안전하고, 답변 내용만 영향을 받을 수 있습니다
+- MCP resource 목록은 최신순으로 50개씩 넘기기만 합니다. 태그나 검색어로 거르려면 `search_posts` tool을 써야 합니다. Claude Code에서 `@`로 붙이는 것은 아직 실제 앱에서 확인하지 않았습니다
 - 로그인 없음, 작성자는 자유 문자열. 그래서 **누구나 모든 글을 수정, 숨기기, 삭제할 수 있습니다.** 공개 서비스로 쓰려면 로그인과 작성자 확인이 먼저 필요합니다
