@@ -49,7 +49,7 @@ Windows에서 한글 출력이 깨지면 `$env:PYTHONUTF8 = "1"`을 먼저 설�
 
 ```bash
 python app/tests/test_tools.py      # tool 검증/오류/로그, Agent 가드, 분류 (임시 DB, API 키 불필요)
-python app/tests/mcp_client.py      # 실제 MCP 프로토콜(stdio)로 tool 목록 조회 + 호출
+python app/tests/mcp_client.py      # 실제 MCP 프로토콜(stdio)로 tool 목록 조회 + 호출, prompt 확인
 python app/tests/run_questions.py   # 테스트 질문 5개 + 통합 시나리오 -> app/tests/results.md (임시 DB 사용)
 python app/tests/try_topk.py        # 넘길 글 수와 기준 점수에 따른 검색 성능 비교 (--embedding: 의미 임베딩)
 ```
@@ -174,11 +174,22 @@ Seed 33개 (`data/seed_posts.json`, `python app/seed.py`로 적재) — 운영�
 
 ```
 tools: ['search_posts', 'get_post', 'summarize_thread', 'suggest_tags', 'detect_duplicate']
-> get_post {'post_id': 9999}
-{"ok": false, "error": {"code": "NOT_FOUND", "message": "게시글 #9999이(가) 없습니다"}}
+> get_post {'post_id': 99999}
+{"ok": false, "error": {"code": "NOT_FOUND", "message": "게시글 #99999이(가) 없습니다"}}
 ```
 
-**외부 AI 앱에 연결하기**: 리포 루트의 `.mcp.json`에 서버 설정이 있습니다. Claude Code로 이 폴더를 열고 `board-helper` 사용을 허용하면, "게시판에서 문맥 교환 글 찾아 줘"처럼 요청할 수 있습니다. 이때 게시글 내용이 그 AI 앱으로도 전송됩니다.
+**MCP prompt** (`mcp_server.py`의 `PROMPTS`): 사용자가 직접 골라 쓰는 요청서입니다. tool은 LLM이 언제 부를지 정하고, prompt는 사람이 언제 쓸지 정합니다. 지시문은 Agent의 요청 유형별 지시(`agent.EXTRA`)를 그대로 써서 웹의 Agent와 같은 순서로 tool을 부르게 합니다.
+
+| Prompt | 인자 | Agent 요청 유형 |
+|---|---|---|
+| `check_draft` | `title`(필수), `body` | 중복 글 확인 |
+| `weekly_report` | 없음 | 주간 리포트 |
+| `thread_summary` | `post_id`(필수, 양의 정수) | 댓글 요약 |
+| `moderation` | 없음 | 운영자 보조 |
+
+없는 prompt, 빠진 필수 인자, 숫자가 아닌 `post_id`는 MCP 오류(`-32602`)로 거절합니다. `mcp_client.py`가 prompt 목록, 받은 내용, 세 가지 거절을 확인합니다.
+
+**외부 AI 앱에 연결하기**: 리포 루트의 `.mcp.json`에 서버 설정이 있습니다. Claude Code로 이 폴더를 열고 `board-helper` 사용을 허용하면, "게시판에서 문맥 교환 글 찾아 줘"처럼 요청할 수 있습니다. prompt는 `/mcp__board-helper__weekly_report`처럼 슬래시 명령으로 고를 수 있습니다. 이때 게시글 내용이 그 AI 앱으로도 전송됩니다.
 
 ## 9. Agent 처리 흐름 (`app/agent.py`)
 
