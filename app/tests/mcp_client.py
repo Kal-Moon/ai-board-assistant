@@ -50,8 +50,10 @@ async def main():
 
         page1 = await s.list_resources()
         page2 = await s.list_resources(params=PaginatedRequestParams(cursor=page1.next_cursor))
-        assert len(page1.resources) == 50 and page1.next_cursor == "50"  # 글 1만 개를 한 번에 보내지 않는다
-        assert not {r.uri for r in page1.resources} & {r.uri for r in page2.resources}
+        assert len(page1.resources) == len(page2.resources) == 50  # 글 1만 개를 한 번에 보내지 않는다
+        newest = [f"board://posts/{p['id']}" for p in db.list_posts()[:100]]
+        assert [r.uri for r in page1.resources + page2.resources] == newest  # 두 쪽이 최신순으로 빈틈없이 이어진다
+        assert page1.next_cursor.endswith(f"|{page1.resources[-1].uri.rsplit('/', 1)[1]}")  # cursor = 마지막으로 준 글
         print("\nresources:", [r.title for r in page1.resources[:3]], "... next_cursor", page1.next_cursor)
         templates = (await s.list_resource_templates()).resource_templates
         assert [t.uri_template for t in templates] == ["board://posts/{post_id}"]
@@ -68,11 +70,13 @@ async def main():
             except MCPError as e:
                 assert e.code == INVALID_PARAMS
                 print(f"> read_resource {bad} -> {e.message}")
-        try:
-            await s.list_resources(params=PaginatedRequestParams(cursor="abc"))
-            raise AssertionError("잘못된 cursor가 통과함")
-        except MCPError as e:
-            print(f"> list_resources cursor=abc -> {e.message}")
+        for cursor in ["abc", "50", "2026-12-11T10:00:00|abc", "2026-13-99|31"]:
+            try:
+                await s.list_resources(params=PaginatedRequestParams(cursor=cursor))
+                raise AssertionError(f"잘못된 cursor {cursor}가 통과함")
+            except MCPError as e:
+                assert e.code == INVALID_PARAMS
+                print(f"> list_resources cursor={cursor} -> {e.message}")
 
 
 asyncio.run(main())

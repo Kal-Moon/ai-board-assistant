@@ -193,11 +193,11 @@ tools: ['search_posts', 'get_post', 'summarize_thread', 'suggest_tags', 'detect_
 
 | 요청 | 결과 |
 |---|---|
-| `resources/list` | 최신 글 50개씩. 다음 쪽은 `next_cursor`(다음 시작 위치)로 받음 |
+| `resources/list` | 최신 글 50개씩. 다음 쪽은 `next_cursor`(마지막으로 받은 글의 `created_at\|id`)로 받음 |
 | `resources/templates/list` | `board://posts/{post_id}` 한 개 |
 | `resources/read` | 글 하나. 없는 글, 숫자가 아닌 번호, 다른 주소는 `-32602`로 거절 |
 
-글이 1만 개라 목록을 한 번에 보내지 않습니다. `mcp_client.py`는 최신 스펙(2026-07-28)의 연결 방식(`initialize` 대신 `server/discover`)으로 서버에 붙고, 두 쪽이 겹치지 않는지, 글 읽기, 네 가지 거절, 잘못된 cursor를 확인합니다.
+글이 1만 개라 목록을 한 번에 보내지 않습니다. 웹 목록처럼 "몇 번째부터"(offset)로 나누면 쪽을 넘기는 사이 새 글이 올라올 때 본 글이 다시 나오므로, "이 글 다음부터" 읽는 키셋 방식(`db.posts_before`)을 씁니다. `test_tools.py`가 중간에 새 글을 넣어 offset은 밀리고 키셋은 밀리지 않는 것을 확인합니다. `mcp_client.py`는 최신 스펙(2026-07-28)의 연결 방식(`initialize` 대신 `server/discover`)으로 서버에 붙고, 두 쪽이 겹치지 않는지, 글 읽기, 네 가지 거절, 잘못된 cursor를 확인합니다.
 
 **외부 AI 앱에 연결하기**: 리포 루트의 `.mcp.json`에 서버 설정이 있습니다. Claude Code로 이 폴더를 열고 `board-helper` 사용을 허용하면, "게시판에서 문맥 교환 글 찾아 줘"처럼 요청할 수 있습니다. prompt는 `/mcp__board-helper__weekly_report`처럼 슬래시 명령으로 고를 수 있습니다. 이때 게시글 내용이 그 AI 앱으로도 전송됩니다.
 

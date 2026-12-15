@@ -100,6 +100,15 @@ def page_posts(tag, limit, offset, hidden=False):
         return total, [{**dict(r), "tags": _tags_of(c, r["id"])} for r in rows]
 
 
+def posts_before(created_at, post_id, limit):
+    """숨기지 않은 글 중 (created_at, id) 글보다 오래된 글을 최신순으로 limit개. created_at이 None이면 가장 최신부터.
+    키셋 페이지네이션: "몇 번째부터"가 아니라 "이 글 다음부터"라서 쪽을 넘기는 사이 새 글이 올라와도 밀리지 않는다."""
+    where, args = ("AND (created_at, id) < (?, ?)", (created_at, post_id)) if created_at is not None else ("", ())
+    with conn() as c:
+        return [dict(r) for r in c.execute(f"""SELECT id, title, created_at FROM posts WHERE hidden = 0 {where}
+                                               ORDER BY created_at DESC, id DESC LIMIT ?""", (*args, limit))]
+
+
 def all_posts_full():
     """검색 인덱스에 넣을 글. 숨긴 글은 빠진다."""
     with conn() as c:

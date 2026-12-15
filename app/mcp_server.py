@@ -7,9 +7,10 @@ prompt는 사용자가 직접 골라 쓰는 요청서다(Claude Code에서는 /m
 tool은 LLM이 언제 부를지 정하고, prompt는 사람이 언제 쓸지 정한다. 지시문은 Agent와 같은 agent.EXTRA를 쓴다.
 
 resource는 앱이나 사용자가 대화에 붙이는 읽기 전용 자료다. 글 하나가 board://posts/{id} 주소 하나다.
-글이 1만 개라 목록은 50개씩 나눠 주고(cursor = 다음 시작 위치), 숨긴 글은 tool처럼 없는 글로 본다.
+글이 1만 개라 목록은 50개씩 나눠 주고(cursor = 마지막으로 준 글, 키셋 방식), 숨긴 글은 tool처럼 없는 글로 본다.
 """
 import json
+from datetime import datetime
 
 import anyio
 from mcp.server.lowlevel import Server
@@ -81,16 +82,28 @@ def _positive_int(s):
     return s.isascii() and s.isdigit() and int(s) > 0
 
 
-async def list_resources(_ctx, params):
-    cursor = params.cursor if params and params.cursor else "0"
-    if not (cursor.isascii() and cursor.isdigit()):
+def _parse_cursor(cursor):
+    """cursor = "마지막으로 준 글의 created_at|id". 없으면 가장 최신부터."""
+    if not cursor:
+        return None, None
+    created_at, _, post_id = cursor.rpartition("|")
+    try:
+        datetime.fromisoformat(created_at)
+    except ValueError:
+        created_at = None
+    if created_at is None or not _positive_int(post_id):
         raise MCPError(INVALID_PARAMS, f"잘못된 cursor: {cursor}")
-    total, posts = await anyio.to_thread.run_sync(db.page_posts, "", PAGE, int(cursor))
-    nxt = int(cursor) + PAGE
+    return created_at, int(post_id)
+
+
+async def list_resources(_ctx, params):
+    created_at, post_id = _parse_cursor(params.cursor if params else None)
+    posts = await anyio.to_thread.run_sync(db.posts_before, created_at, post_id, PAGE + 1)  # 하나 더 읽어 다음 쪽이 있는지 안다
+    more, posts = len(posts) > PAGE, posts[:PAGE]
     return ListResourcesResult(
         resources=[Resource(uri=f"{POST_URI}{p['id']}", name=f"post-{p['id']}", title=f"[#{p['id']}] {p['title']}",
                             mime_type="application/json") for p in posts],
-        next_cursor=str(nxt) if nxt < total else None)
+        next_cursor=f"{posts[-1]['created_at']}|{posts[-1]['id']}" if more else None)
 
 
 async def list_resource_templates(_ctx, _params):

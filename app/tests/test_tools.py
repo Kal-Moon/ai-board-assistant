@@ -141,6 +141,15 @@ assert page1["posts"] == db.list_posts()[:50]  # 한 쪽만 읽어도 전부 읽
 assert db.page_posts("", 3, 2) == (page1["total"], db.list_posts()[2:5])
 assert web.get(f"/api/posts?page={10 ** 30}").get_json()["posts"] == []
 
+# 키셋(MCP resource 목록): 쪽을 넘기는 사이 새 글이 올라와도 밀리지 않는다
+first = db.posts_before(None, None, 3)
+assert [p["id"] for p in first] == [p["id"] for p in db.list_posts()[:3]]
+before = [p["id"] for p in db.list_posts()]
+newer = db.create_post("끼어든 새 글", "본문", "tester", [])
+assert db.page_posts("", 3, 3)[1][0]["id"] == first[-1]["id"]  # offset 방식은 본 글이 다시 나온다
+assert [p["id"] for p in db.posts_before(first[-1]["created_at"], first[-1]["id"], 3)] == before[3:6]
+db.delete_post(newer)
+
 
 def searched(query):
     return [h["post_id"] for h in rag.search_posts(query, 5) if rag.reaches(h)]
