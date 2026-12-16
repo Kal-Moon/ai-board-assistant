@@ -26,7 +26,7 @@ from app.database import (
 
 load_dotenv()
 
-DEFAULT_CHAT_MODEL = "gemini-4-hydrogen"
+DEFAULT_CHAT_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
 DEFAULT_EMBEDDING_DIM = 768
 EMBED_BATCH_SIZE = 100

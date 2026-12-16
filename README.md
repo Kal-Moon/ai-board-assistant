@@ -10,7 +10,7 @@
 - Frontend: Vanilla HTML / CSS / JavaScript (`fetch` API)
 - Backend: FastAPI, Uvicorn, Pydantic
 - Database: SQLite (`sqlite3`)
-- AI API: Google Gemini API Free Tier (`gemini-4-hydrogen`, `gemini-embedding-001`)
+- AI API: Google Gemini API Free Tier (`gemini-3.5-flash-lite`, `gemini-embedding-001`)
 - Vector Store: SQLite `post_chunks` + `post_chunks_fts` (FTS5 `trigram`) 기반 **하이브리드 검색 (Vector + BM25 + RRF)**
 - MCP / Agent: (Day 4~5 연동 예정)
 
@@ -47,7 +47,7 @@ python -m uvicorn app.main:app --reload
 
 `.env` 환경 변수 (`.env.example` 참고):
 - `GEMINI_API_KEY`: Google AI Studio 무료 티어 API 키 (필수, RAG 임베딩 및 답변 생성에 사용)
-- `GEMINI_CHAT_MODEL`: 답변 생성 모델 (선택, 기본값: `gemini-4-hydrogen`, 필요 시 `gemini-3.5-flash-lite` 등 변경 가능)
+- `GEMINI_CHAT_MODEL`: 답변 생성 모델 (선택, 기본값: `gemini-3.5-flash-lite`, 필요 시 `gemini-4-hydrogen` 등 변경 가능)
 - `GEMINI_EMBEDDING_MODEL`: 임베딩 모델 (선택, 기본값: `gemini-embedding-001`)
 - `RAG_MIN_SCORE`: 최소 코사인 유사도 임계값 (선택, 기본값: `0.65`)
 - `DATABASE_PATH`: SQLite DB 파일 경로 (기본값: `data/board.db`)
@@ -165,10 +165,29 @@ SQLite(`data/board.db`)에 아래 5개 일반 테이블 + 1개 FTS5 가상 테�
    - 임계값 `0.65` + LLM 거절 시 `sources: []` 숨김 이중 방어로 무관 질문 4종 **100% 1차 거절**을 유지했습니다.
    - Gemini 무료 티어 임베딩 한도(분당 100건)로 인해 32개 인덱싱은 `0.94s`였지만 300개는 429 대기 포함 `257.86s`가 소요되어, 배치 크기 제어(80건)와 429 자동 재시도가 필수였습니다.
 
+### 실제 테스트 중 발견한 Agent 이슈와 책임 경계 (MCP vs Agent)
+
+실제 웹 UI에서 Agent를 직접 테스트하며 **"이 문제는 MCP의 문제인가, Agent의 문제인가?"**를 구분해 보는 중요한 트러블슈팅 인사이트를 얻었습니다.
+
+1. **단순 질문(`"RAG가 뭐야?"`)에서 Agent 답변이 RAG보다 과도하게 길어지는 현상 → MCP가 아닌 `Agent` 계층의 문제**
+   - **역할 분리 진단**: MCP Tool(`search_posts`, `get_post`, `ask_board_rag`)은 요청받은 데이터를 정확히 반환하는 **도구 제공 계층**으로 정상 동작했습니다. 답변이 길어진 원인은 **언제 Tool 호출을 멈추고 어떤 분량으로 요약할지 결정하는 `Agent` 계층**에 있었습니다.
+   - **구체적 원인 3가지**:
+     1. **과도한 연쇄 Tool 호출**: 일반 RAG(`/api/rag/ask`)는 상위 `top_k=3` chunk만 보고 즉시 답을 끝내지만, Agent(`board_qa`)는 관련 글이 많은 개념 질문에서도 `search_posts` 이후 `get_post`로 여러 게시글의 본문·댓글 전체를 추가로 읽어와 컨텍스트가 커졌습니다.
+     2. **출력 분량 제약 부재**: 시스템 프롬프트에 `"간결하게 답변하세요"`라는 추상적 지시만 있고 구체적 분량 규칙(예: 3~5문장/불릿 3개 이내)이나 `max_output_tokens` 제한이 없어, 모델이 소제목·구분선까지 포함한 긴 보고서 형태로 응답했습니다.
+     3. **플로팅 UI 표현 한계**: 우측 하단 `AI 도우미` 창(`360px`)이 좁고 마크다운 원문(`###`, `**`, `---`)이 그대로 줄바꿈 출력되어 체감 길이가 더 커졌습니다.
+   - **해결 방향**: `board_qa`에서 단순 질문은 `ask_board_rag` 1회로 충분하면 추가 `get_post`를 생략하는 **Stopping Policy**를 명시하고, 요청 유형별 분량 가이드·`max_output_tokens`를 적용합니다. *(추가로 MCP `get_post`에도 본문 요약/길이 제한 옵션을 두면 토큰 효율까지 함께 높일 수 있습니다.)*
+2. **무관한 입력(`"ㅎㅇ"`) 거절과 RAG vs Agent의 `sources` 일관성**
+   - RAG는 유사도 컷오프(1차) + LLM 거절 시 `sources: []` 숨김(2차)을 적용했지만, Agent는 여러 MCP Tool의 출력을 통합하므로 `ask_board_rag` 외의 Tool(`search_posts`, `list_posts`)이 호출된 뒤 거절할 경우 참고 게시글이 남을 수 있는 경계 조건이 존재합니다. → Agent 최종 출력에도 RAG와 동일한 거절 감지 시 `sources: []` 숨김 2차 방어가 필요합니다.
+3. **상용 LLM 무료 티어 일시 혼잡(`503 UNAVAILABLE`) 실측**
+   - 실제 브라우저 테스트 중 Google Gemini 무료 티어 트래픽 급증으로 `503 UNAVAILABLE (This model is currently experiencing high demand)` 오류가 발생했습니다.
+   - 임베딩(`429` 자동 재시도)과 마찬가지로, Agent/채팅 LLM 호출부에도 **짧은 지수 백오프 재시도 + 경량 폴백 모델(`GEMINI_FALLBACK_MODEL`) 전환**을 두어야 실제 시연·서비스 가용성을 확보할 수 있음을 확인했습니다.
+
 ## 13. 한계점과 개선 아이디어
 
 - **확장성 · 속도 (실측 근거)**: Pure Python 선형 스캔은 1,000개(`0.64초`)까지는 실용적이지만 **3,000개(`2.0초`), 5,000개(`3.2초`)에서 명확한 병목**이 발생하고 JSON 문자열 저장으로 5,000개당 약 `100 MB`를 차지합니다. → **Float32 바이너리(`BLOB`) + NumPy 벡터화**, 더 커지면 **pgvector / Qdrant / FAISS(HNSW ANN 인덱스)** 또는 **FTS5(`1.7ms`) 기반 1차 후보 축소(2-Stage Retrieval)**로 전환해야 합니다.
 - **정밀도 (2·3위 노이즈 감소)**: 하이브리드 검색에서 FTS5 부분 일치로 유입된 2·3위 후보를 **Cross-Encoder Reranker**나 동적 점수 격차 컷오프로 한 번 더 걸러내면 컨텍스트 품질과 토큰 효율을 함께 높일 수 있습니다.
+- **Agent 출력 제어 · Tool 호출 효율 · LLM 가용성**: 단순 질문(`"RAG가 뭐야?"`)에서 Agent가 불필요하게 여러 `get_post`를 연쇄 호출해 답변이 장황해지는 문제, 무관 입력 거절 시 `sources` 일관성, 그리고 무료 티어 `503 UNAVAILABLE` 혼잡 오류를 직접 확인했습니다. → **Agent Stopping Policy 강화 + 요청 유형별 분량/`max_output_tokens` 제어 + 거절 시 `sources: []` 2차 방어 + 503 백오프 재시도/폴백 모델 + 플로팅 창 마크다운 렌더링**으로 개선할 수 있습니다.
 - **거절 및 참고 글 숨김의 양면성**: 무관한 질문 시 모순을 없애기 위해 참고 게시글을 함께 숨기도록 설계했으나, 반대로 사용자가 **질문을 모호하게 쓰거나 짧은 키워드만 입력해 점수가 문턱을 못 넘거나, AI가 보수적으로 거절 문구를 출력하면 실제 관련 글까지 화면에서 통째로 가려지는 한계**가 있습니다. → 검색 결과는 존재하지만 LLM이 거절한 경우, *"정확한 답변은 어렵지만 유사할 수 있는 글"* 형태로 접힌(토글) 추천 목록을 제공하거나 질의 재작성(Query Expansion)을 붙이는 개선이 가능합니다.
 - **비용 · API 한도**: Gemini 무료 티어 임베딩 한도(분당 100건)로 대량 초기 인덱싱 시간이 길어집니다. → 변경된 게시글만 갱신하는 증분 동기화(현재 적용)에 더해, 대규모 초기 적재 시 로컬 임베딩 모델 또는 유료 티어 배치 API를 고려할 수 있습니다.
 - **보안 · 운영**: 현재는 로그인 없이 작성자 문자열만 입력하는 구조이므로, 실제 서비스 전환 시 인증/인가, 프롬프트 인젝션 방어, 무료 티어 약관(입력 데이터 학습 활용 가능성) 검토가 필요합니다.
+
