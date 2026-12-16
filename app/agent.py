@@ -591,7 +591,9 @@ def _build_result(run, final):
         }
 
     if intent == "comment_summary":
-        summaries = run.data("summarize_thread")
+        target = run.context.get("post_id")
+        # 대상 글이 정해져 있으면 그 글의 요약만 결과로 쓴다. 모델이 다른 글을 찾아 요약해도 보여 주지 않는다.
+        summaries = [data for data in run.data("summarize_thread") if target in (None, data["post_id"])]
         if summaries:
             summary = summaries[-1]
             return {
@@ -602,6 +604,8 @@ def _build_result(run, final):
                 "comment_count": summary["comment_count"],
             }
         post_id = _as_id(final.get("post_id"))
+        if target is not None and post_id != target:
+            return {"post_id": None, "title": None, "summary": "", "key_points": []}
         return {
             "post_id": post_id if post_id in seen else None,
             "title": seen[post_id]["title"] if post_id in seen else None,

@@ -181,6 +181,25 @@ def test_tool_failure_is_reported_in_answer(board, conn):
     assert "실패: NOT_FOUND" in final_prompt
 
 
+def test_summary_of_other_post_is_not_shown_for_missing_target(board, conn):
+    # 대상 글이 없을 때 모델이 다른 글을 찾아 요약해도 result에 그 글을 넣지 않는다.
+    fake.push(
+        classify_as("comment_summary"),
+        tool_calls(("summarize_thread", {"post_id": 999})),
+        tool_calls(("summarize_thread", {"post_id": board["thread"]})),
+        json.dumps({"summary": "다른 글 요약.", "key_points": ["다른 글"]}),
+        "끝",
+        final(answer="요청한 게시글을 찾지 못했습니다.", post_id=board["thread"], summary="다른 글 요약."),
+    )
+
+    response = run_agent(conn, "이 게시글 댓글 흐름을 정리해줘", {"post_id": 999})
+
+    result = response["result"]
+    assert result["post_id"] is None
+    assert result["title"] is None
+    assert result["summary"] == ""
+
+
 def test_failed_then_successful_call(board, conn):
     fake.push(
         classify_as("comment_summary"),
