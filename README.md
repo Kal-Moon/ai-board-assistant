@@ -8,7 +8,7 @@
   - 학습 게시판에 유사한 개념 질문(예: 프로세스/스레드, 컨텍스트 스위칭, RAG chunking)이 반복 등록되어 검색·아카이브 효율이 떨어집니다.
   - 댓글이 긴 게시글의 핵심 결론을 파악하거나, 질문 초안의 제목·태그를 정리하고, 최근 게시판의 주요 주제를 한눈에 보기 어렵습니다.
 - **핵심 기능 요약**
-  1. **게시판 CRUD & 시드 데이터**: 게시글 작성/조회/수정/삭제, 댓글 작성, 태그 관리 및 정글 학습 주제 시드 데이터 32개(댓글 40개)
+  1. **게시판 기본 기능 & 시드 데이터**: 게시글 작성/조회/삭제, 댓글 작성, 태그 관리 및 정글 학습 주제 시드 데이터 32개(댓글 40개)
   2. **하이브리드 RAG 질의응답**: SQLite 벡터 검색 + FTS5 `trigram` BM25 + RRF 결합, 출처 표기 및 근거 부족 시 거절·출처 숨김
   3. **표준 `stdio` MCP 서버**: FastAPI 백엔드를 감싼 5개 MCP Tool(`list_posts`, `get_post`, `search_posts`, `ask_board_rag`, `generate_post_draft`) + 입력 검증·오류 응답·JSONL 호출 로그
   4. **MCP 연동 AI Agent & 통합 시나리오**: 5가지 요청 유형 자동 분류, 실제 MCP `stdio` 클라이언트 Tool 호출, 가드레일(최대 반복·무한 루프 방지·실패 반영), 게시글 작성 **"AI로 점검"** · 상세 **"AI 요약"** · 플로팅 **"AI 도우미(RAG/Agent 전환)"** 연동
@@ -78,8 +78,8 @@ python -m pytest -v
 | 화면 | 주요 기능 |
 |---|---|
 | 게시글 목록 | 제목, 댓글 수, 작성자, 태그, 작성일 표시 및 상세 이동 |
-| 게시글 상세 | 본문, 댓글 목록/작성, 수정·삭제, **AI 요약** 버튼 (Agent `thread_summary` 실행 및 사용 Tool 표시) |
-| 게시글 작성 / 수정 | 제목, 작성자, 태그(선택), 본문(선택) 입력 및 **"AI로 점검"** (중복 가능성·관련 글·새 글/댓글 제안·추천 제목/태그 원클릭 반영·사용 Tool 표시) |
+| 게시글 상세 | 본문, 댓글 목록/작성, 삭제, **AI 요약** 버튼 (Agent `thread_summary` 실행 및 사용 Tool 표시) |
+| 게시글 작성 | 제목, 작성자, 태그(선택), 본문(선택) 입력 및 **"AI로 점검"** (중복 가능성·관련 글·새 글/댓글 제안·추천 제목/태그 원클릭 반영·사용 Tool 표시) |
 | AI 도우미 (우측 하단 창) | 어느 화면에서나 열고 닫는 플로팅 봇 창, **`RAG` / `Agent` 모드 전환 토글**, 질문/자연어 요청 입력, 요청 유형 배지·답변·참고 게시글·사용한 Tool 표시 |
 
 ## 5. API 목록
@@ -89,7 +89,6 @@ python -m pytest -v
 | `GET` | `/api/posts` | 게시글 목록 조회 |
 | `GET` | `/api/posts/<id>` | 게시글 상세 조회 |
 | `POST` | `/api/posts` | 게시글 작성 (RAG 인덱스 자동 동기화) |
-| `PUT` | `/api/posts/<id>` | 게시글 수정 (RAG 인덱스 자동 동기화) |
 | `DELETE` | `/api/posts/<id>` | 게시글 삭제 (RAG 인덱스 자동 제거) |
 | `POST` | `/api/posts/<id>/comments` | 댓글 작성 (RAG 인덱스 자동 동기화) |
 | `POST` | `/api/posts/search` | LLM 생성 없이 하이브리드/벡터/키워드 및 태그·기간 필터로 유사 게시글 검색 |
@@ -116,7 +115,7 @@ SQLite(`data/board.db`)에 아래 5개 일반 테이블 + 1개 FTS5 가상 테�
 1. **문서 변환 (`build_post_document`)**: 게시글의 `제목`, `태그`, `본문`, `댓글(작성자·내용)`을 하나의 검색용 텍스트 문서로 결합합니다.
 2. **Chunking (`chunk_text`)**: 긴 문서를 `chunk_size=500`, `chunk_overlap=100` 기준으로 줄바꿈/공백 경계를 우선해 분할하며, 여러 chunk로 나뉠 경우 각 후속 chunk 상단에 `[게시글 #ID | 제목: ...]` 헤더를 붙여 문맥을 유지합니다.
 3. **Embedding 및 저장 (`embed_texts`, `post_chunks`, `post_chunks_fts`)**: Gemini `gemini-embedding-001` 모델(768차원, 문서 인덱싱 시 `RETRIEVAL_DOCUMENT`, 질문 시 `RETRIEVAL_QUERY`)로 임베딩 벡터를 생성해 SQLite `post_chunks` 테이블에 메타데이터(`post_id`, `post_title`, `chunk_index`)와 함께 저장하고, 동일한 텍스트를 SQLite 내장 FTS5 가상 테이블(`post_chunks_fts`, `trigram` 토크나이저)에도 동기화합니다. (무료 티어 분당 100건 임베딩 한도 대응을 위해 80건 배치 + 429 자동 대기 재시도 포함)
-4. **인덱스 갱신**: 게시글 작성/수정 및 댓글 작성 시 해당 게시글의 `post_chunks`와 `post_chunks_fts`를 함께 재동기화하고, 게시글 삭제 시 함께 제거됩니다. 최초 질의 시 미인덱싱 게시글은 자동으로 지연 인덱싱(`ensure_indexed`)되며, `python -m app.rag --reindex`로 전체 재구축할 수 있습니다.
+4. **인덱스 갱신**: 게시글 작성 및 댓글 작성 시 해당 게시글의 `post_chunks`와 `post_chunks_fts`를 함께 재동기화하고, 게시글 삭제 시 함께 제거됩니다. 최초 질의 시 미인덱싱 게시글은 자동으로 지연 인덱싱(`ensure_indexed`)되며, `python -m app.rag --reindex`로 전체 재구축할 수 있습니다.
 5. **하이브리드 Top-k 검색 (`search_chunks`, Vector + FTS5 + RRF)**:
    - **벡터 검색**: 질문 임베딩과 저장된 chunk 임베딩의 코사인 유사도(`RAG_MIN_SCORE`, 기본 `0.65`)로 의미 기반 순위 산출
    - **키워드 검색**: 한국어 조사 제거 및 불용어 필터링(`extract_query_terms`) 후 SQLite FTS5 `trigram` BM25 + 2글자 기술 용어(`-p`, `-v`, `bt` 등) 매칭으로 키워드 순위 산출

@@ -86,7 +86,7 @@ def test_create_post_with_empty_body_and_tags(client):
     assert created["tags"] == []
 
 
-def test_update_and_delete_post(client):
+def test_delete_post_and_update_disabled(client):
     test_client, _ = client
 
     created = test_client.post(
@@ -95,27 +95,17 @@ def test_update_and_delete_post(client):
     ).json()
     post_id = created["id"]
 
-    update_res = test_client.put(
+    # Post editing is intentionally disabled because there is no authentication.
+    put_res = test_client.put(
         f"/api/posts/{post_id}",
-        json={"title": "수정된 제목", "body": "", "tags": ["수정", "테스트"]},
+        json={"title": "수정 시도", "body": "", "tags": []},
     )
-    assert update_res.status_code == 200
-    updated = update_res.json()
-    assert updated["title"] == "수정된 제목"
-    assert updated["body"] == ""
-    assert updated["tags"] == ["수정", "테스트"]
+    assert put_res.status_code == 405
 
     delete_res = test_client.delete(f"/api/posts/{post_id}")
     assert delete_res.status_code == 204
     assert test_client.get(f"/api/posts/{post_id}").status_code == 404
     assert test_client.delete(f"/api/posts/{post_id}").status_code == 404
-    assert (
-        test_client.put(
-            f"/api/posts/{post_id}",
-            json={"title": "없는 글 수정", "body": "", "tags": []},
-        ).status_code
-        == 404
-    )
 
 
 def test_not_found_and_validation_errors(client):

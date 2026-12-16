@@ -43,25 +43,6 @@ class PostCreate(BaseModel):
         return value.strip()
 
 
-class PostUpdate(BaseModel):
-    title: str = Field(..., min_length=1, max_length=200)
-    body: str = Field(default="", max_length=10000)
-    tags: list[str] = Field(default_factory=list)
-
-    @field_validator("title")
-    @classmethod
-    def title_must_not_be_blank(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("공백만 입력할 수 없습니다.")
-        return cleaned
-
-    @field_validator("body")
-    @classmethod
-    def trim_body(cls, value: str) -> str:
-        return value.strip()
-
-
 class PostSummary(BaseModel):
     id: int
     title: str

@@ -184,7 +184,7 @@ def test_rag_ask_hides_sources_when_llm_refuses(rag_client, monkeypatch: pytest.
     assert "게시판에 없는 내용" in data["answer"]
 
 
-def test_index_sync_on_create_update_comment_and_delete(rag_client):
+def test_index_sync_on_create_comment_and_delete(rag_client):
     test_client, db_file, _, _ = rag_client
 
     create_res = test_client.post(
@@ -212,15 +212,6 @@ def test_index_sync_on_create_update_comment_and_delete(rag_client):
     chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
     assert "마라탕 2단계 추천합니다." in chunks[0]["content"]
     assert any(r["post_id"] == post_id for r in search_fts_trigram(["2단계"], db_path=db_file))
-
-    update_res = test_client.put(
-        f"/api/posts/{post_id}",
-        json={"title": "수정된 마라탕 가이드", "body": "변경된 본문", "tags": ["음식"]},
-    )
-    assert update_res.status_code == 200
-    chunks = [c for c in list_all_chunks(db_path=db_file) if c["post_id"] == post_id]
-    assert chunks[0]["post_title"] == "수정된 마라탕 가이드"
-    assert "변경된 본문" in chunks[0]["content"]
 
     delete_res = test_client.delete(f"/api/posts/{post_id}")
     assert delete_res.status_code == 204

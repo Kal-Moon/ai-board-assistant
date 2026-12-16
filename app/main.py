@@ -13,7 +13,6 @@ from app.database import (
     get_post,
     init_db,
     list_posts,
-    update_post,
 )
 from app.rag import (
     RagConfigError,
@@ -32,7 +31,6 @@ from app.schemas import (
     PostSearchRequest,
     PostSearchResponse,
     PostSummary,
-    PostUpdate,
     RagAskRequest,
     RagAskResponse,
 )
@@ -81,23 +79,6 @@ def api_create_post(payload: PostCreate):
         tags=payload.tags,
     )
     try_sync_post_index(post["id"])
-    return post
-
-
-@app.put("/api/posts/{post_id}", response_model=PostDetail)
-def api_update_post(post_id: int, payload: PostUpdate):
-    post = update_post(
-        post_id=post_id,
-        title=payload.title,
-        body=payload.body,
-        tags=payload.tags,
-    )
-    if post is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="게시글을 찾을 수 없습니다.",
-        )
-    try_sync_post_index(post_id)
     return post
 
 
