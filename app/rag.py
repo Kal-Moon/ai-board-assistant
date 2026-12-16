@@ -25,8 +25,12 @@ EMBED_NOW = 90  # 한 번에 새로 임베딩할 최대 chunk 수 (무료 한도
 RECENT_DAYS = 7  # 벡터 없는 글이 많이 밀려 있어도, 이 기간에 쓰거나 고치거나 댓글이 달린 글은 검색할 때 바로 임베딩한다
 # 두 방식은 점수 단위가 달라서 기준도 따로 둔다. min: 미만이면 "근거 부족", possible/high: 중복 글 판정,
 # related: 비슷한 글 추천 (글끼리 비교하면 질문과 비교할 때보다 점수가 전체적으로 높다)
-LIMITS = {"embedding": {"min": 0.66, "possible": 0.72, "high": 0.78, "related": 0.81},
+# embedding min은 글 1만 개(임베딩 12%)에서 질문 86개로 다시 맞춤 (2026-12-16, README 7절). 임베딩이 다 차면 다시 잰다
+LIMITS = {"embedding": {"min": 0.68, "possible": 0.72, "high": 0.78, "related": 0.81},
           "tfidf": {"min": 0.16, "possible": 0.2, "high": 0.35, "related": 0.1}}
+# 임베딩 검색에서 통과 여부는 임베딩 점수로만 정하고, 순서만 임베딩 + 이 값 x TF-IDF로 정한다.
+# 같은 단어가 든 글이 위로 와서 상위 5개 정답 비율이 87% -> 91% (0.1~0.2 같음, 0.3부터 떨어짐. README 7절)
+WORD_WEIGHT = 0.1
 
 
 # ---------- 문서화 / chunk ----------
@@ -174,9 +178,10 @@ class Index:
         if not self.chunks:
             return []
         scores, mode = self.scores(query)
+        words = self.word_scores(query) if mode == "embedding" else np.zeros(len(scores))  # 순서를 정할 때만 쓴다
         order = np.argsort(-scores)
-        return [{"post_id": self.chunks[i][0], "title": self.chunks[i][1],
-                 "chunk": self.chunks[i][2], "pos": int(i), "score": round(float(scores[i]), 3), "mode": mode} for i in order]
+        return [{"post_id": self.chunks[i][0], "title": self.chunks[i][1], "chunk": self.chunks[i][2], "pos": int(i),
+                 "score": round(float(scores[i]), 3), "words": float(words[i]), "mode": mode} for i in order]
 
 
 _index = None
@@ -197,15 +202,19 @@ def index():
 
 
 def search_posts(query, k=TOP_K):
-    """chunk를 게시글 단위로 묶는다 (게시글 점수 = 가장 높은 chunk 점수)."""
+    """chunk를 게시글 단위로 묶는다 (게시글 점수 = 가장 높은 chunk 점수).
+    순서: 기준(min)을 넘는 글이 먼저, 그 안에서는 점수 + WORD_WEIGHT x 글의 가장 높은 TF-IDF 점수 순."""
     best = {}
     for hit in index().search(query):
         cur = best.get(hit["post_id"])
         if cur is None:
             best[hit["post_id"]] = {**hit, "parts": [(hit["pos"], hit["chunk"])]}
-        elif len(cur["parts"]) < CHUNKS_PER_POST:
+            continue
+        cur["words"] = max(cur["words"], hit["words"])
+        if len(cur["parts"]) < CHUNKS_PER_POST:
             cur["parts"].append((hit["pos"], hit["chunk"]))
-    top = sorted(best.values(), key=lambda h: -h["score"])[:k]
+    # 기준을 넘는 글을 앞에 둬야 k개로 자를 때 TF-IDF 덕에 올라온 미달 글이 통과 글을 밀어내지 않는다
+    top = sorted(best.values(), key=lambda h: (not reaches(h), -(h["score"] + WORD_WEIGHT * h["words"])))[:k]
     for h in top:
         h["chunks"] = [c for _, c in sorted(h.pop("parts"))]  # 점수 순이 아니라 글에 나온 순서로
     return top

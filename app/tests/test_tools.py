@@ -291,6 +291,9 @@ rag.rebuild()
 hits = rag.search_posts("최단 경로")  # 글자가 안 겹쳐도 벡터가 같으면 찾는다
 assert hits[0]["post_id"] == 10 and hits[0]["mode"] == "embedding"
 assert rag.reaches(hits[0], "high") and not rag.reaches(hits[-1])
+# 순서: 기준을 넘는 글이 먼저, 그 안에서는 임베딩 점수 + WORD_WEIGHT x TF-IDF 순 (점수가 같으면 단어가 겹치는 글이 위)
+rank = [(not rag.reaches(h), -(h["score"] + rag.WORD_WEIGHT * h["words"])) for h in hits]
+assert rank == sorted(rank) and hits[0]["words"] > 0
 n_chunks = len(rag.index().chunks)
 assert n_chunks <= rag.EMBED_NOW
 assert sent == [("RETRIEVAL_DOCUMENT", n_chunks), ("RETRIEVAL_QUERY", 1)]
