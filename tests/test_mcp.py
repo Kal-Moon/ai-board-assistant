@@ -12,12 +12,14 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from app.main import app
 from app.mcp.client import BoardApiClient
+from app.mcp.logging import read_mcp_tool_logs
 from app.mcp.server import (
     ask_board_rag,
     generate_post_draft,
     get_post,
     list_posts,
     mcp,
+    search_posts,
     set_api_client,
 )
 from app.seed import seed_database
@@ -50,7 +52,9 @@ class _TestClientBridgeTransport(httpx.BaseTransport):
 @pytest.fixture()
 def board_mcp_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     db_file = tmp_path / "test_mcp_board.db"
+    log_file = tmp_path / "mcp_calls.jsonl"
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("MCP_LOG_PATH", str(log_file))
     seed_database(db_path=db_file)
 
     with TestClient(app) as test_client:
@@ -60,7 +64,7 @@ def board_mcp_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         )
         set_api_client(api_client)
         try:
-            yield test_client, db_file
+            yield test_client, db_file, log_file
         finally:
             set_api_client(None)
 
@@ -103,6 +107,47 @@ def test_get_post_rejects_invalid_id(board_mcp_env, invalid_post_id):
 def test_list_posts_rejects_invalid_limit(board_mcp_env, invalid_limit):
     with pytest.raises(ToolError, match="limit"):
         list_posts(limit=invalid_limit)
+
+
+def test_search_posts_keyword_tag_and_validation(board_mcp_env):
+    res = search_posts(query="프로세스 스레드 컨텍스트", top_k=3, mode="keyword")
+    assert res["mode"] == "keyword"
+    assert res["total_matched"] >= 1
+    assert any("스레드" in post["title"] for post in res["posts"])
+
+    tag_only = search_posts(tag="OS", top_k=10, mode="keyword")
+    assert tag_only["tag_filter"] == "OS"
+    assert tag_only["total_matched"] >= 1
+    assert all(
+        any(tag.lower() == "os" for tag in post["tags"])
+        for post in tag_only["posts"]
+    )
+
+    with pytest.raises(ToolError, match="최소 하나"):
+        search_posts()
+
+    with pytest.raises(ToolError, match="days"):
+        search_posts(days=0)
+
+    with pytest.raises(ToolError, match="mode"):
+        search_posts(query="스레드", mode="invalid")
+
+
+def test_mcp_call_logging_records_success_and_errors(board_mcp_env):
+    _, _, log_file = board_mcp_env
+
+    list_posts(limit=2)
+    with pytest.raises(ToolError):
+        get_post(post_id=0)
+
+    logs = read_mcp_tool_logs(log_path=log_file)
+    assert len(logs) == 2
+    assert logs[0]["tool_name"] == "list_posts"
+    assert logs[0]["status"] == "ok"
+    assert logs[0]["duration_ms"] >= 0
+    assert logs[1]["tool_name"] == "get_post"
+    assert logs[1]["status"] == "error"
+    assert "post_id" in (logs[1]["error"] or "")
 
 
 def test_ask_board_rag_success_and_validation(board_mcp_env, monkeypatch):
@@ -158,7 +203,9 @@ def test_generate_post_draft_validation(board_mcp_env):
         generate_post_draft(topic="테스트", post_type="invalid")
 
 
-def test_connection_and_timeout_errors_become_tool_error():
+def test_connection_and_timeout_errors_become_tool_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("MCP_LOG_PATH", str(tmp_path / "err_mcp.jsonl"))
+
     def raise_connect_error(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
 
@@ -200,15 +247,18 @@ def test_mcp_server_registers_expected_tools():
         "generate_post_draft",
         "get_post",
         "list_posts",
+        "search_posts",
     ]
 
 
-def test_mcp_stdio_protocol_returns_standard_is_error_on_invalid_post_id():
+def test_mcp_stdio_protocol_returns_standard_is_error_on_invalid_post_id(tmp_path: Path):
     project_root = Path(__file__).resolve().parent.parent
+    log_file = tmp_path / "stdio_mcp_calls.jsonl"
 
     async def _run_stdio_check():
         env = dict(os.environ)
         env["BOARD_API_BASE_URL"] = "http://127.0.0.1:19999"
+        env["MCP_LOG_PATH"] = str(log_file)
         server_params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "app.mcp.server"],
@@ -225,6 +275,7 @@ def test_mcp_stdio_protocol_returns_standard_is_error_on_invalid_post_id():
                     "generate_post_draft",
                     "get_post",
                     "list_posts",
+                    "search_posts",
                 ]
 
                 error_result = await session.call_tool("get_post", {"post_id": 0})
@@ -237,3 +288,8 @@ def test_mcp_stdio_protocol_returns_standard_is_error_on_invalid_post_id():
                 assert "post_id" in error_text
 
     asyncio.run(_run_stdio_check())
+    logs = read_mcp_tool_logs(log_path=log_file)
+    assert len(logs) == 1
+    assert logs[0]["tool_name"] == "get_post"
+    assert logs[0]["status"] == "error"
+

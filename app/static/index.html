@@ -119,17 +119,28 @@
   <aside id="ai-widget" class="ai-widget" aria-label="AI 도우미">
     <div id="ai-panel" class="ai-panel hidden">
       <div class="ai-panel-header">
-        <strong>AI 도우미</strong>
+        <div class="ai-panel-title-group">
+          <strong>AI 도우미</strong>
+          <div class="mode-switch" role="group" aria-label="AI 모드 선택">
+            <button type="button" id="btn-mode-rag" class="mode-btn active" data-mode="rag">RAG</button>
+            <button type="button" id="btn-mode-agent" class="mode-btn" data-mode="agent">Agent</button>
+          </div>
+        </div>
         <button type="button" id="btn-ai-close" class="ai-close-btn" aria-label="닫기">×</button>
       </div>
       <div class="ai-panel-body">
+        <div id="ai-meta" class="ai-meta hidden"></div>
         <div class="ai-result-block">
           <h3>답변</h3>
           <div id="ai-answer" class="box muted">질문을 입력하면 여기에 답변이 표시됩니다.</div>
         </div>
-        <div class="ai-result-block hidden">
+        <div id="ai-sources-block" class="ai-result-block hidden">
           <h3>참고 게시글</h3>
           <ul id="ai-sources" class="source-list"></ul>
+        </div>
+        <div id="ai-tools-block" class="ai-result-block hidden">
+          <h3>사용한 Tool</h3>
+          <div id="ai-tools" class="tool-pill-list"></div>
         </div>
       </div>
       <form id="ai-form" class="ai-panel-footer">

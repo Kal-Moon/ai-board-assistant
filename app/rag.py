@@ -1,4 +1,5 @@
 import argparse
+from datetime import datetime, timedelta
 import math
 import os
 import re
@@ -17,6 +18,7 @@ from app.database import (
     init_db,
     list_all_chunks,
     list_all_post_ids,
+    list_posts,
     list_unindexed_post_ids,
     replace_post_chunks,
     search_fts_trigram,
@@ -632,6 +634,181 @@ def search_chunks(
 
     fused.sort(key=lambda item: (item["score"], item["vector_score"]), reverse=True)
     return fused[:top_k]
+
+
+def _parse_iso_datetime(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def _matches_post_filters(
+    post: dict[str, Any],
+    *,
+    tag: str | None,
+    cutoff: datetime | None,
+) -> bool:
+    if tag is not None:
+        target = tag.lower()
+        tags = post.get("tags") or []
+        if not any(isinstance(t, str) and t.strip().lower() == target for t in tags):
+            return False
+
+    if cutoff is not None:
+        created = _parse_iso_datetime(post.get("created_at"))
+        if created is None or created < cutoff:
+            return False
+
+    return True
+
+
+def _build_snippet(text: str, max_len: int = 200) -> str:
+    compact = re.sub(r"\s+", " ", (text or "")).strip()
+    if len(compact) <= max_len:
+        return compact
+    return compact[: max_len - 1].rstrip() + "…"
+
+
+def search_similar_posts(
+    query: str = "",
+    top_k: int = 5,
+    mode: Literal["hybrid", "vector", "keyword"] = "hybrid",
+    tag: str | None = None,
+    days: int | None = None,
+    min_score: float | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Search similar board posts without invoking LLM answer generation."""
+    cleaned_query = query.strip()
+    cleaned_tag = tag.strip() if isinstance(tag, str) and tag.strip() else None
+    cutoff = (datetime.now() - timedelta(days=days)) if days is not None else None
+
+    all_posts = list_posts(db_path=db_path)
+    posts_by_id = {int(post["id"]): post for post in all_posts}
+
+    if not cleaned_query:
+        matched = [
+            post
+            for post in all_posts
+            if _matches_post_filters(post, tag=cleaned_tag, cutoff=cutoff)
+        ]
+        hits = [
+            {
+                "post_id": int(post["id"]),
+                "title": post["title"],
+                "author": post["author"],
+                "tags": post.get("tags") or [],
+                "comment_count": int(post.get("comment_count", 0)),
+                "created_at": post["created_at"],
+                "score": 1.0,
+                "vector_score": None,
+                "snippet": _build_snippet(post.get("body") or post["title"]),
+            }
+            for post in matched[:top_k]
+        ]
+        return {
+            "query": cleaned_query,
+            "mode": mode,
+            "tag_filter": cleaned_tag,
+            "days_filter": days,
+            "total_matched": len(matched),
+            "posts": hits,
+        }
+
+    if mode == "keyword":
+        terms = extract_query_terms(cleaned_query)
+        if not terms:
+            terms = [tok for tok in cleaned_query.split() if len(tok) >= 2]
+        lowered_terms = [t.lower() for t in terms]
+
+        scored_posts: list[tuple[float, dict[str, Any]]] = []
+        for post in all_posts:
+            if not _matches_post_filters(post, tag=cleaned_tag, cutoff=cutoff):
+                continue
+            title_lower = (post.get("title") or "").lower()
+            tags_lower = " ".join(post.get("tags") or []).lower()
+            body_lower = (post.get("body") or "").lower()
+            score = 0.0
+            for term in lowered_terms:
+                if term in title_lower:
+                    score += 2.0
+                if term in tags_lower:
+                    score += 1.5
+                if term in body_lower:
+                    score += 1.0
+            if score > 0.0:
+                scored_posts.append((score, post))
+
+        scored_posts.sort(key=lambda item: (item[0], item[1]["created_at"]), reverse=True)
+        hits = [
+            {
+                "post_id": int(post["id"]),
+                "title": post["title"],
+                "author": post["author"],
+                "tags": post.get("tags") or [],
+                "comment_count": int(post.get("comment_count", 0)),
+                "created_at": post["created_at"],
+                "score": round(score, 4),
+                "vector_score": None,
+                "snippet": _build_snippet(post.get("body") or post["title"]),
+            }
+            for score, post in scored_posts[:top_k]
+        ]
+        return {
+            "query": cleaned_query,
+            "mode": mode,
+            "tag_filter": cleaned_tag,
+            "days_filter": days,
+            "total_matched": len(scored_posts),
+            "posts": hits,
+        }
+
+    raw_hits = search_chunks(
+        query=cleaned_query,
+        top_k=max(top_k * 4, 20),
+        min_score=min_score,
+        db_path=db_path,
+        mode=mode,
+    )
+
+    best_by_post: dict[int, dict[str, Any]] = {}
+    for hit in raw_hits:
+        pid = int(hit["post_id"])
+        post = posts_by_id.get(pid)
+        if post is None:
+            continue
+        if not _matches_post_filters(post, tag=cleaned_tag, cutoff=cutoff):
+            continue
+        existing = best_by_post.get(pid)
+        if existing is None or hit["score"] > existing["score"]:
+            best_by_post[pid] = {
+                "post_id": pid,
+                "title": post["title"],
+                "author": post["author"],
+                "tags": post.get("tags") or [],
+                "comment_count": int(post.get("comment_count", 0)),
+                "created_at": post["created_at"],
+                "score": float(hit["score"]),
+                "vector_score": float(hit["vector_score"]) if hit.get("vector_score") is not None else None,
+                "snippet": _build_snippet(hit.get("content") or post.get("body") or post["title"]),
+            }
+
+    ranked = sorted(
+        best_by_post.values(),
+        key=lambda item: (item["score"], item["vector_score"] or 0.0),
+        reverse=True,
+    )
+    return {
+        "query": cleaned_query,
+        "mode": mode,
+        "tag_filter": cleaned_tag,
+        "days_filter": days,
+        "total_matched": len(ranked),
+        "posts": ranked[:top_k],
+    }
 
 
 def _is_insufficient_evidence(answer: str) -> bool:

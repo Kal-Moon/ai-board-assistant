@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Response, status
+from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.agent import AgentConfigError, AgentContext, AgentRuntimeError, run_agent
 from app.database import (
     create_comment,
     create_post,
@@ -14,12 +15,22 @@ from app.database import (
     list_posts,
     update_post,
 )
-from app.rag import RagConfigError, RagRuntimeError, ask_rag, try_sync_post_index
+from app.rag import (
+    RagConfigError,
+    RagRuntimeError,
+    ask_rag,
+    search_similar_posts,
+    try_sync_post_index,
+)
 from app.schemas import (
+    AgentRunRequest,
+    AgentRunResponse,
     CommentCreate,
     CommentResponse,
     PostCreate,
     PostDetail,
+    PostSearchRequest,
+    PostSearchResponse,
     PostSummary,
     PostUpdate,
     RagAskRequest,
@@ -135,4 +146,77 @@ def api_rag_ask(payload: RagAskRequest):
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
         ) from exc
+
+
+@app.post("/api/posts/search", response_model=PostSearchResponse)
+def api_search_posts(payload: PostSearchRequest):
+    if not payload.query and payload.tag is None and payload.days is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="query, tag, days 중 최소 하나 이상의 검색 조건을 입력해 주세요.",
+        )
+    try:
+        return search_similar_posts(
+            query=payload.query,
+            top_k=payload.top_k,
+            mode=payload.mode,
+            tag=payload.tag,
+            days=payload.days,
+        )
+    except RagConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except RagRuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@app.post("/api/agent/run", response_model=AgentRunResponse)
+async def api_agent_run(payload: AgentRunRequest, request: Request):
+    if (
+        not payload.message
+        and payload.post_id is None
+        and not payload.draft_title
+        and not payload.draft_body
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="요청 메시지 또는 점검할 초안/게시글 정보를 입력해 주세요.",
+        )
+
+    context = AgentContext(
+        post_id=payload.post_id,
+        draft_title=payload.draft_title,
+        draft_body=payload.draft_body,
+        draft_tags=payload.draft_tags,
+        requested_type=payload.request_type,
+    )
+    base_url = str(request.base_url).rstrip("/")
+    resolved_base_url = (
+        base_url if base_url.startswith(("http://127.0.0.1", "http://localhost")) else None
+    )
+
+    try:
+        return await run_agent(
+            message=payload.message,
+            context=context,
+            max_steps=payload.max_steps,
+            board_api_base_url=resolved_base_url,
+        )
+    except AgentConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except AgentRuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
 

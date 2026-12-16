@@ -155,3 +155,27 @@ class BoardApiClient:
         if not isinstance(data, dict):
             raise BoardApiServerError("RAG 응답 형식이 올바르지 않습니다.")
         return data
+
+    def search_posts(
+        self,
+        *,
+        query: str = "",
+        top_k: int = 5,
+        mode: str = "hybrid",
+        tag: str | None = None,
+        days: int | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "query": query,
+            "top_k": top_k,
+            "mode": mode,
+        }
+        if tag is not None:
+            payload["tag"] = tag
+        if days is not None:
+            payload["days"] = days
+        data = self._request("POST", "/api/posts/search", json=payload)
+        if not isinstance(data, dict):
+            raise BoardApiServerError("게시글 검색 응답 형식이 올바르지 않습니다.")
+        return data
+

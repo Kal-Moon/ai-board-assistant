@@ -300,21 +300,310 @@ document.getElementById("btn-cancel-edit").addEventListener("click", () => {
 document.getElementById("post-form").addEventListener("submit", handleSavePost);
 document.getElementById("comment-form").addEventListener("submit", handleCreateComment);
 
-// Day 3~5 연동 예정 버튼
-document.getElementById("btn-ai-summarize").addEventListener("click", () => {
+// Agent 공용 헬퍼
+let aiMode = "rag";
+
+const RISK_META = {
+  high: { label: "중복 가능성: 높음", cls: "badge-high" },
+  medium: { label: "중복 가능성: 보통", cls: "badge-medium" },
+  low: { label: "중복 가능성: 낮음", cls: "badge-low" },
+};
+
+const RECOMMENDATION_LABELS = {
+  comment_on_existing: "기존 게시글에 댓글로 질문 권장",
+  create_new_post: "새 게시글 작성 권장",
+};
+
+function createBadge(text, extraClass = "") {
+  const span = document.createElement("span");
+  span.className = extraClass ? `badge ${extraClass}` : "badge";
+  span.textContent = text;
+  return span;
+}
+
+function renderToolPills(container, tools) {
+  container.innerHTML = "";
+  (tools || []).forEach((toolName) => {
+    container.appendChild(createBadge(toolName, "badge-tool"));
+  });
+}
+
+async function callAgentApi(payload) {
+  const res = await fetch("/api/agent/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.detail || "AI Agent 실행에 실패했습니다.");
+  }
+  return res.json();
+}
+
+// 게시글 상세: AI 요약 (Agent thread_summary)
+document.getElementById("btn-ai-summarize").addEventListener("click", async () => {
+  if (!currentPostId) return;
+  const btn = document.getElementById("btn-ai-summarize");
   const aiBox = document.getElementById("detail-ai-box");
-  aiBox.textContent = "AI 요약 기능은 추후(Day 4~5 MCP/통합 단계) 연동될 예정입니다.";
+
+  btn.disabled = true;
   aiBox.classList.remove("hidden");
+  aiBox.innerHTML = '<span class="muted">Agent가 MCP Tool로 게시글과 댓글을 조회해 요약하는 중...</span>';
+
+  try {
+    const data = await callAgentApi({
+      message: "이 게시글의 본문과 댓글 흐름을 핵심 위주로 요약해 주세요.",
+      post_id: currentPostId,
+      request_type: "thread_summary",
+    });
+
+    aiBox.innerHTML = "";
+    const card = document.createElement("div");
+    card.className = "ai-review-card";
+
+    const head = document.createElement("div");
+    head.className = "ai-review-head";
+    head.appendChild(createBadge(data.request_type_label, "badge-type"));
+    head.appendChild(createBadge(`단계 ${data.steps_taken}/${data.max_steps}`));
+    card.appendChild(head);
+
+    const summaryP = document.createElement("p");
+    summaryP.className = "ai-review-answer";
+    summaryP.textContent = data.answer;
+    card.appendChild(summaryP);
+
+    if (data.used_tools && data.used_tools.length > 0) {
+      const toolsSection = document.createElement("div");
+      toolsSection.className = "ai-review-section";
+      const h4 = document.createElement("h4");
+      h4.textContent = "사용한 MCP Tool";
+      const pillBox = document.createElement("div");
+      pillBox.className = "tool-pill-list";
+      renderToolPills(pillBox, data.used_tools);
+      toolsSection.append(h4, pillBox);
+      card.appendChild(toolsSection);
+    }
+
+    aiBox.appendChild(card);
+  } catch (err) {
+    aiBox.innerHTML = "";
+    const errP = document.createElement("p");
+    errP.className = "error";
+    errP.textContent = err.message;
+    aiBox.appendChild(errP);
+  } finally {
+    btn.disabled = false;
+  }
 });
 
-document.getElementById("btn-ai-check").addEventListener("click", () => {
+// 게시글 작성: AI로 점검 (통합 시나리오 - Agent duplicate_check)
+document.getElementById("btn-ai-check").addEventListener("click", async () => {
+  const titleInput = document.getElementById("post-title");
+  const bodyInput = document.getElementById("post-body");
+  const tagsInput = document.getElementById("post-tags");
+  const btn = document.getElementById("btn-ai-check");
   const aiBox = document.getElementById("write-ai-box");
-  aiBox.textContent = '"AI로 점검" 기능은 추후(Day 5 통합 시나리오 단계) 연동될 예정입니다.';
+
+  const draftTitle = titleInput.value.trim();
+  const draftBody = bodyInput.value.trim();
+  const draftTags = tagsInput.value
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  if (!draftTitle && !draftBody) {
+    aiBox.classList.remove("hidden");
+    aiBox.innerHTML = '<p class="error">점검할 제목이나 본문 초안을 먼저 입력해 주세요.</p>';
+    return;
+  }
+
+  btn.disabled = true;
   aiBox.classList.remove("hidden");
+  aiBox.innerHTML =
+    '<span class="muted">Agent가 유사 게시글을 검색하고 MCP Tool로 상세 내용을 확인하는 중...</span>';
+
+  try {
+    const data = await callAgentApi({
+      message:
+        "작성 중인 게시글 초안을 점검해 주세요. 중복 가능성, 관련 게시글, 새 글/기존 글 댓글 제안, 개선된 제목, 추천 태그를 알려주세요.",
+      draft_title: draftTitle || null,
+      draft_body: draftBody || null,
+      draft_tags: draftTags,
+      request_type: "duplicate_check",
+    });
+
+    aiBox.innerHTML = "";
+    const card = document.createElement("div");
+    card.className = "ai-review-card";
+
+    const head = document.createElement("div");
+    head.className = "ai-review-head";
+    head.appendChild(createBadge(data.request_type_label, "badge-type"));
+
+    const draftCheck = data.draft_check;
+    if (draftCheck) {
+      const risk = RISK_META[draftCheck.duplicate_risk] || RISK_META.low;
+      head.appendChild(createBadge(risk.label, risk.cls));
+      head.appendChild(
+        createBadge(RECOMMENDATION_LABELS[draftCheck.recommendation] || draftCheck.recommendation)
+      );
+    }
+    card.appendChild(head);
+
+    if (draftCheck) {
+      // 1. 관련 게시글 목록
+      const relSection = document.createElement("div");
+      relSection.className = "ai-review-section";
+      const relTitle = document.createElement("h4");
+      relTitle.textContent = "관련 게시글 목록";
+      relSection.appendChild(relTitle);
+
+      if (draftCheck.related_posts && draftCheck.related_posts.length > 0) {
+        const ul = document.createElement("ul");
+        ul.className = "source-list";
+        draftCheck.related_posts.forEach((post) => {
+          const li = document.createElement("li");
+          const linkBtn = document.createElement("button");
+          linkBtn.type = "button";
+          linkBtn.className = "post-link";
+          linkBtn.textContent = `#${post.post_id} ${post.title}`;
+          linkBtn.addEventListener("click", () => openPostDetail(post.post_id));
+          li.appendChild(linkBtn);
+          if (post.tags && post.tags.length > 0) {
+            const meta = document.createElement("span");
+            meta.className = "muted";
+            meta.textContent = ` (${post.tags.map((t) => `#${t}`).join(" ")}, 댓글 ${post.comment_count})`;
+            li.appendChild(meta);
+          }
+          ul.appendChild(li);
+        });
+        relSection.appendChild(ul);
+      } else {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "유사한 기존 게시글이 발견되지 않았습니다.";
+        relSection.appendChild(empty);
+      }
+      card.appendChild(relSection);
+
+      // 2. 개선된 제목 & 추천 태그 + 원클릭 적용
+      if (draftCheck.suggested_title || (draftCheck.suggested_tags && draftCheck.suggested_tags.length > 0)) {
+        const sugSection = document.createElement("div");
+        sugSection.className = "ai-review-section";
+        const sugHeading = document.createElement("h4");
+        sugHeading.textContent = "개선된 제목 · 추천 태그 제안";
+        sugSection.appendChild(sugHeading);
+
+        if (draftCheck.suggested_title) {
+          const titleP = document.createElement("p");
+          titleP.style.margin = "0 0 6px";
+          titleP.innerHTML = `<strong>추천 제목:</strong> `;
+          const titleSpan = document.createElement("span");
+          titleSpan.textContent = draftCheck.suggested_title;
+          titleP.appendChild(titleSpan);
+          sugSection.appendChild(titleP);
+        }
+
+        if (draftCheck.suggested_tags && draftCheck.suggested_tags.length > 0) {
+          const tagRow = document.createElement("div");
+          tagRow.className = "tags";
+          renderTags(tagRow, draftCheck.suggested_tags);
+          sugSection.appendChild(tagRow);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "ai-apply-actions";
+
+        const applyBtn = document.createElement("button");
+        applyBtn.type = "button";
+        applyBtn.id = "btn-apply-ai-suggestions";
+        applyBtn.textContent = "추천 제목·태그 폼에 적용";
+        applyBtn.addEventListener("click", () => {
+          if (draftCheck.suggested_title) {
+            titleInput.value = draftCheck.suggested_title;
+          }
+          if (draftCheck.suggested_tags && draftCheck.suggested_tags.length > 0) {
+            tagsInput.value = draftCheck.suggested_tags.join(", ");
+          }
+        });
+        actions.appendChild(applyBtn);
+
+        if (draftCheck.body_structure && !bodyInput.value.trim()) {
+          const applyBodyBtn = document.createElement("button");
+          applyBodyBtn.type = "button";
+          applyBodyBtn.textContent = "본문 구조 채우기";
+          applyBodyBtn.addEventListener("click", () => {
+            bodyInput.value = draftCheck.body_structure;
+          });
+          actions.appendChild(applyBodyBtn);
+        }
+
+        sugSection.appendChild(actions);
+        card.appendChild(sugSection);
+      }
+    }
+
+    // 3. Agent 상세 점검 의견
+    const answerSection = document.createElement("div");
+    answerSection.className = "ai-review-section";
+    const answerTitle = document.createElement("h4");
+    answerTitle.textContent = "Agent 점검 결과";
+    const answerP = document.createElement("p");
+    answerP.className = "ai-review-answer";
+    answerP.textContent = data.answer;
+    answerSection.append(answerTitle, answerP);
+    card.appendChild(answerSection);
+
+    // 4. 사용한 MCP Tool 목록
+    if (data.used_tools && data.used_tools.length > 0) {
+      const toolsSection = document.createElement("div");
+      toolsSection.className = "ai-review-section";
+      const toolsTitle = document.createElement("h4");
+      toolsTitle.textContent = `사용한 MCP Tool (단계 ${data.steps_taken}/${data.max_steps})`;
+      const pillBox = document.createElement("div");
+      pillBox.className = "tool-pill-list";
+      renderToolPills(pillBox, data.used_tools);
+      toolsSection.append(toolsTitle, pillBox);
+      card.appendChild(toolsSection);
+    }
+
+    aiBox.appendChild(card);
+  } catch (err) {
+    aiBox.innerHTML = "";
+    const errP = document.createElement("p");
+    errP.className = "error";
+    errP.textContent = err.message;
+    aiBox.appendChild(errP);
+  } finally {
+    btn.disabled = false;
+  }
 });
 
-// 우측 하단 AI 도우미 봇 창 토글 및 질문
+// 우측 하단 AI 도우미 봇 창 토글 및 RAG/Agent 모드 전환
 const aiPanel = document.getElementById("ai-panel");
+const aiQuestionInput = document.getElementById("ai-question");
+const modeButtons = [
+  document.getElementById("btn-mode-rag"),
+  document.getElementById("btn-mode-agent"),
+];
+
+function setAiMode(mode) {
+  aiMode = mode === "agent" ? "agent" : "rag";
+  modeButtons.forEach((btn) => {
+    btn?.classList.toggle("active", btn.dataset.mode === aiMode);
+  });
+  if (aiMode === "agent") {
+    aiQuestionInput.placeholder = "질문, 중복 확인, 글쓰기 보조, 댓글 요약, 주간 리포트 요청";
+  } else {
+    aiQuestionInput.placeholder = "게시판 내용으로 질문하세요";
+  }
+}
+
+modeButtons.forEach((btn) => {
+  btn?.addEventListener("click", () => setAiMode(btn.dataset.mode));
+});
+
 document.getElementById("btn-ai-toggle").addEventListener("click", () => {
   aiPanel.classList.toggle("hidden");
 });
@@ -329,33 +618,63 @@ document.getElementById("ai-form").addEventListener("submit", async (event) => {
   const question = input.value.trim();
   if (!question) return;
 
+  const metaEl = document.getElementById("ai-meta");
   const answerEl = document.getElementById("ai-answer");
   const sourcesEl = document.getElementById("ai-sources");
-  const sourcesBlock = sourcesEl.closest(".ai-result-block");
+  const sourcesBlock = document.getElementById("ai-sources-block");
+  const toolsEl = document.getElementById("ai-tools");
+  const toolsBlock = document.getElementById("ai-tools-block");
 
   submitBtn.disabled = true;
+  metaEl.innerHTML = "";
+  metaEl.classList.add("hidden");
   answerEl.classList.remove("muted", "error");
-  answerEl.textContent = "게시판에서 근거를 검색하고 답변을 생성하는 중...";
+  answerEl.textContent =
+    aiMode === "agent"
+      ? "Agent가 요청을 분석하고 MCP Tool을 실행하는 중..."
+      : "게시판에서 근거를 검색하고 답변을 생성하는 중...";
   sourcesEl.innerHTML = "";
   sourcesBlock?.classList.add("hidden");
+  toolsEl.innerHTML = "";
+  toolsBlock?.classList.add("hidden");
 
   try {
-    const res = await fetch("/api/rag/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
-    });
+    let answer = "";
+    let sources = [];
+    let usedTools = [];
 
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.detail || "AI 답변 생성에 실패했습니다.");
+    if (aiMode === "agent") {
+      const data = await callAgentApi({
+        message: question,
+        post_id: currentPostId && !views.detail.classList.contains("hidden") ? currentPostId : null,
+      });
+      answer = data.answer;
+      sources = data.sources || [];
+      usedTools = data.used_tools || [];
+
+      metaEl.appendChild(createBadge(data.request_type_label, "badge-type"));
+      metaEl.appendChild(createBadge(`단계 ${data.steps_taken}/${data.max_steps}`));
+      metaEl.classList.remove("hidden");
+    } else {
+      const res = await fetch("/api/rag/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || "AI 답변 생성에 실패했습니다.");
+      }
+
+      const data = await res.json();
+      answer = data.answer;
+      sources = data.grounded ? data.sources || [] : [];
     }
 
-    const data = await res.json();
-    answerEl.textContent = data.answer;
+    answerEl.textContent = answer;
     sourcesEl.innerHTML = "";
 
-    const sources = data.grounded ? data.sources || [] : [];
     if (sources.length === 0) {
       sourcesBlock?.classList.add("hidden");
     } else {
@@ -371,12 +690,22 @@ document.getElementById("ai-form").addEventListener("submit", async (event) => {
         sourcesEl.appendChild(li);
       });
     }
+
+    if (usedTools.length > 0) {
+      renderToolPills(toolsEl, usedTools);
+      toolsBlock?.classList.remove("hidden");
+    } else {
+      toolsBlock?.classList.add("hidden");
+    }
+
     input.value = "";
   } catch (err) {
     answerEl.classList.add("error");
     answerEl.textContent = err.message;
     sourcesEl.innerHTML = "";
     sourcesBlock?.classList.add("hidden");
+    toolsEl.innerHTML = "";
+    toolsBlock?.classList.add("hidden");
   } finally {
     submitBtn.disabled = false;
   }
@@ -385,3 +714,4 @@ document.getElementById("ai-form").addEventListener("submit", async (event) => {
 // 초기 로드
 showView("list");
 fetchPosts();
+
