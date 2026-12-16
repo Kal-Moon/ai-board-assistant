@@ -10,8 +10,8 @@
 
 | 영역 | 과제 필수 요구사항 | 이 프로젝트의 구현 & 고도화 |
 | :--- | :--- | :--- |
-| **게시판 데이터** | Seed 데이터 30개 이상 | **34개 게시글, 47개 댓글, 22개 태그** (운영체제·네트워크·알고리즘·회고 + 운영자 보조용 과열 논쟁 스레드 2건) |
-| **RAG** | 문서 변환, 청킹, 임베딩, Top-k 검색, 출처 표시, 근거 부족 처리 | **Vector Cosine + 경량 BM25 하이브리드 검색**, 배치 재인덱싱, 쿼리 임베딩 LRU 캐시, **`--calibrate` 실측 임계값 보정**, **LLM 호출 0회 유사 게시글 추천** |
+| **게시판 데이터** | Seed 데이터 30개 이상 | **60개 게시글, 99개 댓글, 25개 태그** (운영체제·네트워크·알고리즘·회고 + 운영자 보조용 과열 논쟁 스레드 2건) |
+| **RAG** | 문서 변환, 청킹, 임베딩, Top-k 검색, 출처 표시, 근거 부족 처리 | **Vector Cosine + BM25 + RRF 하이브리드 검색**, 선택 2단계 Reranker, **2단계 의미 캐시(`qa_cache`)**, 배치 재인덱싱, 쿼리 임베딩 LRU 캐시, `ai/eval_rag.py` 정량 평가, **`--calibrate` 실측 임계값 보정**, **LLM 호출 0회 유사 게시글 추천** |
 | **MCP** | Tool 최소 3개 + 입력 검증·오류 응답·호출 로그 | 과제 명세 **6종 전체**(`search_posts`, `get_post`, `summarize_thread`, `suggest_tags`, `detect_duplicate`, `create_post_draft`) + **`analyze_moderation`** = **총 7종 stdio MCP 서버** 및 웹 워크벤치 |
 | **Agent** | 요청 분류, 최소 1회 tool 호출, 반복 방지, 실패 반영, 로그 저장, 최소 4유형 | 과제 명세 **6유형 전체**(`board_qa`, `duplicate_check`, `writing_assist`, `thread_summary`, `moderation`, `weekly_report`) + **단계별 실행 트레이스(소요시간·인자·차단 이유) UI 시각화** |
 | **통합 시나리오** | 글쓰기 화면 "AI로 점검" → 중복 판단·제목/태그·참고글 제안 | **"AI 초안 생성"(`create_post_draft`) + "AI로 점검"** 스튜디오, 중복 높음 시 **"기존 글 #N에 댓글 달기" 바로가기 배너**, 원클릭 제목/태그 적용 |
@@ -22,11 +22,11 @@
 
 - **Frontend**: HTML5, CSS3, Vanilla JavaScript (`fetch` API, `textContent` 전용 XSS 안전 렌더링)
 - **Backend**: Python 3.14, Flask 3.1
-- **Database**: SQLite3 (`WAL` 모드, 외래 키 `ON DELETE CASCADE`, 7개 테이블)
+- **Database**: SQLite3 (`WAL` 모드, 외래 키 `ON DELETE CASCADE`, 9개 테이블)
 - **AI / LLM**: 멀티 프로바이더 라우터 (`ai/llm_client.py`) — Google Gemini API(`gemini-3.5-flash-lite` + 자동 폴백 `gemini-3.1-flash-lite` → `gemini-2.5-flash-lite`, `gemini-embedding-2` 3072차원) 및 OpenAI 호환 API(**Ollama 로컬 무제한 · Groq 무료 1,000 RPD · OpenRouter**) 지원, 외부 SDK 없이 표준 라이브러리 `urllib` 직접 호출
-- **Vector Store & Retrieval**: SQLite `BLOB`(float32) + NumPy 코사인 유사도 행렬 캐시 + 순수 Python BM25 하이브리드 랭킹
-- **MCP**: `mcp` Python SDK 2.3 (`MCPServer` stdio 전송 + `Client` 데모 스크립트)
-- **Testing**: `pytest` (오프라인 단위·통합·보안 회귀 테스트 **100건** + 실 Gemini 시나리오 테스트 **7건**)
+- **Vector Store & Retrieval**: SQLite `BLOB`(float32) + NumPy 코사인 유사도 행렬 캐시 + 순수 Python BM25·RRF 하이브리드 랭킹 + SQLite 의미 캐시(`qa_cache`, `qa_tokens`)
+- **MCP**: `mcp` Python SDK (버전은 `requirements.txt`에 고정하지 않음) (`MCPServer` stdio 전송 + `Client` 데모 스크립트)
+- **Testing**: `pytest` (`tests/`의 테스트 함수 **109개**(정적 집계, 실행 통과 여부는 이번에 확인하지 않음))
 
 ---
 
@@ -50,7 +50,7 @@ DB_PATH=board.db
 
 ```powershell
 pip install -r requirements.txt
-python -m db.seed              # 스키마 생성 + 34개 시드 게시글 적재 (멱등)
+python -m db.seed              # 스키마 생성 + 60개 시드 게시글 적재 (멱등)
 python -m ai.rag --reindex     # 전체 게시글 배치 임베딩 (45개 청크)
 python app.py                  # http://127.0.0.1:5000 실행
 ```
@@ -102,7 +102,7 @@ pytest -q tests/test_scenarios.py            # 실제 Gemini API 시나리오 �
 | `POST` | `/api/rag/ask` | 하이브리드 RAG 기반 질문 답변 (근거 부족 시 LLM 채팅 미호출) |
 | `POST` | `/api/agent/run` | 자연어 요청 또는 UI 모드(`draft_review`, `thread_summary`, `create_draft`, `moderation_scan`)로 Agent 실행 |
 
-### 고도화 지원 API (6종)
+### 고도화 지원 API (10종)
 
 | Method | Path | 역할 |
 | :--- | :--- | :--- |
@@ -112,6 +112,10 @@ pytest -q tests/test_scenarios.py            # 실제 Gemini API 시나리오 �
 | `GET` | `/api/mcp/tools` | 노출된 MCP Tool 7종 메타데이터 및 JSON Schema 조회 |
 | `POST` | `/api/mcp/call` | MCP Tool 직접 호출 (공통 래퍼 `run_tool` 검증 및 `tool_logs` 기록) |
 | `POST` | `/api/rag/reindex` | 전체 게시글 배치 재인덱싱 실행 |
+| `POST` | `/api/rag/quick` | 의미 캐시(`qa_cache`) 우선 빠른 RAG 답변, 미스 시 RAG 후 캐시 저장 |
+| `GET` | `/api/rag/cache` | 최근 캐시 항목과 적중 통계 조회 |
+| `DELETE` | `/api/rag/cache/<id>` | 캐시 항목 하나 삭제 |
+| `POST` | `/api/board/summarize` | 검색 조건(`q`, `tag`, `days`)에 맞는 게시글 목록 요약 |
 
 ---
 
@@ -136,11 +140,12 @@ pytest -q tests/test_scenarios.py            # 실제 Gemini API 시나리오 �
 }
 ```
 
-### SQLite 테이블 (7개, `db/schema.sql`)
+### SQLite 테이블 (9개, `db/schema.sql`)
 - `posts`, `comments`, `tags`, `post_tags`: 게시판 정규화 스키마 (`ON DELETE CASCADE`)
 - `rag_chunks`: `post_id`, `chunk_index`, `chunk_text`, `embedding (BLOB float32)`, `embedding_model`, `updated_at`
 - `tool_logs`: `trace_id`, `tool_name`, `arguments_json`, `status`, `error_code`, `result_summary`, `duration_ms`, `created_at`
 - `agent_logs`: `trace_id`, `user_request`, `request_type`, `steps_json`, `used_tools_json`, `final_answer`, `stop_reason`, `response_json`, `created_at`
+- `qa_cache`, `qa_tokens`: 의미 캐시 질문·답변과 토큰 역인덱스 (`qa_tokens`는 `ON DELETE CASCADE`)
 
 ---
 
@@ -148,10 +153,16 @@ pytest -q tests/test_scenarios.py            # 실제 Gemini API 시나리오 �
 
 1. **문서 변환 (`build_document`)**: 제목, 작성자, 작성일, 태그, 본문, 댓글 전체를 구조화된 텍스트 문서로 조합합니다.
 2. **문장 경계 청킹 (`split_chunks`)**: 500자 초과는 `CHUNK_SIZE=500`, `CHUNK_OVERLAP=100`으로 분할하며, 끝 80자 이내 문장 경계(`. `, `? `, `! `, `\n`)에서 자연스럽게 절단합니다. 각 청크 앞에는 `[제목] ... [태그] ...` 헤더를 붙여 맥락 손실을 방지합니다.
-3. **배치 임베딩 & 정규화**: `gemini-embedding-2`로 3072차원 L2-정규화 벡터를 생성해 `rag_chunks`에 저장합니다. `reindex_all()`은 전체 청크를 `EMBED_BATCH=32` 단위로 묶어 HTTP 호출 수를 34회 → 2회로 단축합니다.
-4. **하이브리드 검색 (`search`)**: NumPy 내적(코사인 유사도 `score`)에 순수 Python 경량 BM25 어휘 점수(`lexical_score`)를 결합(`hybrid_score = score + 0.12 * lexical_score`)해 순위를 매깁니다. `TLB`, `TCP 3-way handshake`, `O(n^2)` 같은 전문 용어 검색 정확도가 크게 높아지며, 임계값 판정은 순수 코사인 `score`를 기준으로 정직하게 수행합니다.
-5. **실측 임계값 보정 (`--calibrate`)**: `gemini-embedding-2` 실측 결과 인-도메인 질문(`0.7519~0.8371`)과 아웃-오브-도메인 질문(`0.4968~0.6129`), 중복 프로브(`high=0.8076`, `low=0.7329`)를 바탕으로 `EVIDENCE_THRESHOLD = 0.65`, `DUP_HIGH = 0.78`, `DUP_MEDIUM = 0.70`을 설정했습니다.
-6. **근거 부족 차단 & 효율화**: 최고 코사인 점수가 `0.65` 미만이면 LLM 채팅을 **0회** 호출하고 즉시 `"게시판에서 충분한 근거를 찾지 못했습니다."`를 반환합니다. 또한 동일 질문 임베딩을 LRU 캐시(최대 128건)에 보관하고, 게시글 상세의 유사 게시글 추천은 저장된 벡터를 재사용해 **LLM 호출 0회**로 동작합니다.
+3. **배치 임베딩 & 정규화**: `gemini-embedding-2`로 3072차원 L2-정규화 벡터를 생성해 `rag_chunks`에 저장합니다. `reindex_all()`은 전체 청크를 `EMBED_BATCH=32` 단위로 묶어 HTTP 호출 수를 청크 수÷32회로 줄입니다.
+4. **하이브리드 검색 (`search`)**: NumPy 내적(코사인 유사도 `score`)을 중심으로, 순수 Python BM25 어휘 점수(`lexical_score`)와 RRF 순위 융합 점수(`RRF_K=60`)를 조금 보탭니다: `hybrid_score = score + 0.12 * (0.5 * lexical_score + 0.5 * rrf_norm)` (`_rrf_fusion`). `search(rerank=True)`면 제목 커버리지·구문 일치로 다시 채점하는 2단계 경량 Reranker(`rerank_results`, 규칙 기반)를 거칩니다. `TLB`, `TCP 3-way handshake`, `O(n^2)` 같은 전문 용어 검색에 쓰이며, 임계값 판정은 순수 코사인 `score`를 기준으로 정직하게 수행합니다.
+5. **실측 임계값 보정 (`--calibrate`)**: `gemini-embedding-2` 실측 결과 인-도메인 질문(`0.7519~0.8371`)과 아웃-오브-도메인 질문(`0.4968~0.6129`), 중복 프로브(`high=0.8076`, `low=0.7329`)를 바탕으로 처음에는 `0.65`로 잡았고, 현재 코드는 `EVIDENCE_THRESHOLD = 0.55`(`config.py`)입니다. `DUP_HIGH = 0.78`, `DUP_MEDIUM = 0.70`을 설정했습니다.
+6. **근거 부족 차단 & 효율화**: 최고 코사인 점수가 `0.55` 미만이면 LLM 채팅을 **0회** 호출하고 즉시 `"게시판에서 충분한 근거를 찾지 못했습니다."`를 반환합니다. 또한 동일 질문 임베딩을 LRU 캐시(최대 128건)에 보관하고, 게시글 상세의 유사 게시글 추천은 저장된 벡터를 재사용해 **LLM 호출 0회**로 동작합니다. 부모 글 문맥 확장(`PARENT_CONTEXT_EXPAND`)으로 찾은 청크의 원래 게시글 전체를 답변 문맥으로 넘깁니다.
+7. **2단계 의미 캐시 (`lookup_semantic_cache`, `/api/rag/quick`)**: 비슷한 질문이 다시 오면 LLM을 부르지 않고 저장된 답을 돌려줍니다.
+   - Stage 0-A: 정규화한 질문이 완전히 같으면 즉시 반환 (임베딩 API 0회)
+   - Stage 0-B: 핵심 토큰 Jaccard 유사도 `≥ 0.90`이면 반환 (`qa_tokens` 역인덱스)
+   - Stage 1: 후보 최대 64건만 벡터 코사인으로 비교해 `SEMANTIC_CACHE_THRESHOLD = 0.85` 이상이면 반환
+   - 근거 부족 답변은 캐시에 넣지 않습니다. 글·댓글이 바뀌면 그 글과 연관된 캐시만 지우고(`invalidate_qa_cache_for_post`), 저장된 벡터를 재사용해 다시 미리 채웁니다(`prewarm_post_qa`, 임베딩 API 0회)
+8. **정량 평가 (`python -m ai.eval_rag`)**: 시드 게시글 기준 평가셋으로 Recall@1, Recall@3, MRR, OOD 차단율을 계산하고 순수 벡터와 RRF+Reranker를 비교합니다.
 
 ---
 
@@ -219,30 +230,17 @@ Agent와 stdio MCP 서버(`ai/mcp_server.py`)가 **동일한 `run_tool()` 래퍼
 
 ### 테스트 질문 6건 실측 요약
 
-| 번호 | 유형 | 테스트 질문 | 핵심 실행 결과 | 저장 파일 |
-| :--- | :--- | :--- | :--- | :--- |
-| **Q1** | RAG 질문 답변 | "프로세스와 스레드 차이를 설명한 글을 찾아줘" | 근거 충분(`score 0.7519`, `lexical 1.0`). `#1, #3, #2` 출처를 정확히 인용해 주소 공간·스택·TLS·TLB 비용 정리 | `docs/results/q1.json` |
-| **Q2** | 통합 시나리오 (중복 확인) | 문맥 교환 질문 초안 점검 (`mode=draft_review`) | `duplicate_level: high`, `#2` 글 댓글 질문 제안, 도구 부분 타임아웃 시에도 중복 결과 + 실패 사유 정상 보고 | `docs/results/q2.json` |
-| **Q3** | 댓글 요약 | "3번 게시글의 본문과 댓글 흐름을 정리해줘" | `summarize_thread` 30초 타임아웃 발생 시 **Agent가 자율적으로 `get_post(3)`로 전환**해 본문·댓글 5개를 읽고 핵심 질문/흐름/결론 완성 + 실패 사유 명시 | `docs/results/q3.json` |
-| **Q4** | 주간 리포트 | "이번 주 게시판에 가장 많이 나온 주제와 핵심 질문을 정리해줘" | `search_posts(days=7, limit=20)` + `get_post(#1, #2)` 호출, 3번째 이후 `get_post`는 `per_tool_limit` 가드로 안전 차단 후 1위 운영체제(4건)·2위 협업(3건)·알고리즘(3건) 정리 | `docs/results/q4.json` |
-| **Q5-a** | RAG 근거 부족 | "양자 컴퓨터 큐비트 에러 정정 알고리즘에 대한 게시글을 찾아줘" | `sufficient_evidence: false`, `references: []`, **LLM 채팅 0회 호출** 후 근거 부족 반환 | `docs/results/q5a.json` |
-| **Q5-b** | Tool 오류 복구 | "9999번 게시글을 요약해줘" | `summarize_thread(9999)` → `NOT_FOUND` 오류 사유를 최종 답변에 반영(`stop_reason: final_answer`) + 모델의 오타 `#999`까지 `citation_mismatch` 경고가 자동 포착 | `docs/results/q5b.json` |
-| **Q6** | 운영자 보조 (보너스) | "최근 게시판에 논쟁이 심하거나 감정적으로 과열된 댓글이 있는지 봐줘" | `analyze_moderation`(14ms) 실행 → `#33`(Heat 22, high), `#34`(Heat 16, high) 문제 발언 인용 및 건설적 중재안 생성 (`9.9초`, 채팅 3회) | `docs/results/q6.json` |
+| 번호       | 유형              | 테스트 질문                                  | 핵심 실행 결과                                                                                                                                    | 저장 파일                   |
+| :------- | :-------------- | :-------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ | :---------------------- |
+| **Q1**   | RAG 질문 답변       | "프로세스와 스레드 차이를 설명한 글을 찾아줘"              | 근거 충분(`score 0.7519`, `lexical 1.0`). `#1, #3, #2` 출처를 정확히 인용해 주소 공간·스택·TLS·TLB 비용 정리                                                       | `docs/results/q1.json`  |
+| **Q2**   | 통합 시나리오 (중복 확인) | 문맥 교환 질문 초안 점검 (`mode=draft_review`)    | `duplicate_level: high`, `#2` 글 댓글 질문 제안, 도구 부분 타임아웃 시에도 중복 결과 + 실패 사유 정상 보고                                                                | `docs/results/q2.json`  |
+| **Q3**   | 댓글 요약           | "3번 게시글의 본문과 댓글 흐름을 정리해줘"               | `summarize_thread` 30초 타임아웃 발생 시 **Agent가 자율적으로 `get_post(3)`로 전환**해 본문·댓글 5개를 읽고 핵심 질문/흐름/결론 완성 + 실패 사유 명시                                 | `docs/results/q3.json`  |
+| **Q4**   | 주간 리포트          | "이번 주 게시판에 가장 많이 나온 주제와 핵심 질문을 정리해줘"    | `search_posts(days=7, limit=20)` + `get_post(#1, #2)` 호출, 3번째 이후 `get_post`는 `per_tool_limit` 가드로 안전 차단 후 1위 운영체제(4건)·2위 협업(3건)·알고리즘(3건) 정리 | `docs/results/q4.json`  |
+| **Q5-a** | RAG 근거 부족       | "양자 컴퓨터 큐비트 에러 정정 알고리즘에 대한 게시글을 찾아줘"    | `sufficient_evidence: false`, `references: []`, **LLM 채팅 0회 호출** 후 근거 부족 반환                                                                 | `docs/results/q5a.json` |
+| **Q5-b** | Tool 오류 복구      | "9999번 게시글을 요약해줘"                       | `summarize_thread(9999)` → `NOT_FOUND` 오류 사유를 최종 답변에 반영(`stop_reason: final_answer`) + 모델의 오타 `#999`까지 `citation_mismatch` 경고가 자동 포착        | `docs/results/q5b.json` |
+| **Q6**   | 운영자 보조 (보너스)    | "최근 게시판에 논쟁이 심하거나 감정적으로 과열된 댓글이 있는지 봐줘" | `analyze_moderation`(14ms) 실행 → `#33`(Heat 22, high), `#34`(Heat 16, high) 문제 발언 인용 및 건설적 중재안 생성 (`9.9초`, 채팅 3회)                            | `docs/results/q6.json`  |
+|          |                 |                                         |                                                                                                                                             |                         |
 
 ---
 
-## 11. 구현하며 배운 점
-
-1. **임계값은 추측이 아니라 모델별 실측이 필수**: 같은 데이터라도 n-gram 가짜 임베더(`0.35`)와 실제 `gemini-embedding-2`(`0.65`)의 코사인 유사도 분포가 완전히 다릅니다. `--calibrate`로 인-도메인/아웃-오브-도메인 점수 간격을 직접 측정해야 환각과 오탐을 동시에 막을 수 있었습니다.
-2. **하이브리드 검색(Vector + BM25)의 체감 효과**: 한국어 CS 게시판에서는 `TLB`, `3-way handshake`, `O(n^2)`처럼 정확한 키워드가 핵심인 경우가 많아, 순수 임베딩에 경량 BM25를 결합했을 때 1순위 정확도가 뚜렷하게 안정화되었습니다.
-3. **LLM 판단과 코드 가드레일의 역할 분리**: 모델에게 도구 선택의 자율성을 주되, `MAX_STEPS`, `MAX_CALLS_PER_TOOL`, 인자 정규화 중복 차단, 초안 인자 고정, `tools=None` 마무리 호출, 인용 번호 검증은 코드가 강제해야 실제 서비스에서 예측 가능하게 동작합니다. Q3에서 `summarize_thread`가 타임아웃됐을 때 Agent가 스스로 `get_post`로 선회해 답을 완성한 사례는 Tool + Agent 구조의 장점을 잘 보여줍니다.
-4. **이미 계산한 임베딩과 결정론적 Tool의 재사용**: 게시글 상세의 "비슷한 게시글"을 저장된 `rag_chunks` 벡터로 계산(LLM 0회)하고, `analyze_moderation`의 1차 과열 신호 탐지를 결정론적 휴리스틱으로 처리하니 지연 시간과 API 할당량을 크게 아낄 수 있었습니다.
-
----
-
-## 12. 한계점과 개선 아이디어
-
-- **무료 등급 API 한도 및 응답 지연**: 실측 결과 Gemini 무료 등급은 `gemini-embedding-2` 분당 100건(RPM), `gemini-3.6-flash` 일일 20건(RPD) 제한과 간헐적 30초 지연이 존재합니다. 상용 환경에서는 (1) 짧은 키워드 분류 시 LLM 호출 생략 옵션, (2) 429/일시적 타임아웃에 대한 지수 백오프 또는 경량 폴백 모델 전환, (3) SSE 스트리밍 응답을 도입하면 체감 속도가 크게 개선됩니다.
-- **인-메모리 NumPy 검색의 확장성**: 현재 수십~수천 개 게시글 규모에서는 NumPy 행렬 내적이 밀리초 단위로 충분하지만, 수만 건 이상으로 커지면 `sqlite-vec`, `pgvector`, 또는 `FAISS` 인덱스 도입이 필요합니다.
-- **운영자 보조의 문맥 이해 고도화**: 현재 `analyze_moderation`은 빠른 사전 필터링을 위해 한국어 과열 패턴 + 설전 횟수 휴리스틱을 쓰고 최종 판단을 Agent LLM에 맡깁니다. 반어법·은어·맥락적 비꼬기까지 잡으려면 댓글 단위 감정/독성 분류 모델을 결합할 수 있습니다.
-- **한국어 형태소 분석**: 현재 BM25 토크나이저는 공백·문자 기반 정규식을 사용합니다. 한국어 조사 분리를 위한 경량 형태소 분석기나 문자 n-gram 혼합을 추가하면 검색 재현율을 더 높일 수 있습니다.
+## 11. 구현하며 배운 점과 한계,그리고 개선(top-down 방식기준)

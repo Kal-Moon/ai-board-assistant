@@ -1,7 +1,11 @@
 "use strict";
 // 화면 5개 공통 스크립트. 서버·LLM 값은 모두 textContent로만 렌더링해 XSS를 원천 차단한다.
+// --- 풀이: 화면 5개(목록, 상세, 글쓰기, AI 도우미, 모니터)가 이 파일 하나를 같이 쓴다. 맨 아래에서 body의 data-page 값을 보고 해당 init 함수 하나만 실행한다.
+// --- '원천 차단'은 과장이다. 실제로는 이 파일 안에서 innerHTML을 쓰지 않고 textContent로만 글자를 넣어서, 글 속 <script> 같은 태그가 실행되지 않고 글자로 보인다는 뜻이다(템플릿 HTML 쪽은 이번에 확인하지 않음).
 
+// $: CSS 선택자로 요소 하나 찾기 (document.querySelector의 짧은 이름)
 const $ = (sel) => document.querySelector(sel);
+// 아래 *_LABEL / *_CLASS: 서버가 주는 영어 코드 값 → 화면에 보일 한국어 이름과 색 클래스
 const STOP_LABEL = { final_answer: "최종 답변", max_steps: "단계 상한 도달", llm_error: "LLM 오류", missing_input: "입력 부족" };
 const TYPE_LABEL = {
   board_qa: "게시판 질문 답변",
@@ -21,6 +25,7 @@ const STATUS_CLASS = {
   execution_error: "pill pill-danger",
 };
 
+// AI 도우미 화면의 예시 질문 버튼들. 누르면 질문 칸과 모드(rag/agent)를 채운다.
 const ASSISTANT_PRESETS = [
   { label: "[RAG] 프로세스 vs 스레드", mode: "rag", query: "프로세스와 스레드 차이를 설명한 글을 찾아줘" },
   { label: "[RAG] 근거 부족 테스트", mode: "rag", query: "양자 컴퓨터 큐비트 에러 정정 알고리즘에 대한 게시글을 찾아줘" },
@@ -33,6 +38,7 @@ const ASSISTANT_PRESETS = [
   { label: "[Agent·오류] 없는 글(9999번) 처리", mode: "agent", query: "9999번 게시글을 요약해줘" },
 ];
 
+// 모니터 워크벤치의 'tool별 예시 인자'. ok = 성공 예시, err = 일부러 검사에 걸리게 만든 실패 예시
 const MCP_SAMPLES = {
   search_posts: { ok: { days: 7, limit: 5 }, err: { days: 999 } },
   get_post: { ok: { post_id: 3 }, err: { post_id: 0 } },
@@ -43,10 +49,13 @@ const MCP_SAMPLES = {
   analyze_moderation: { ok: { days: 30, min_comments: 2 }, err: { post_id: 9999 } },
 };
 
+// 역할: 서버 API 호출 하나. 성공이면 응답 JSON, 실패면 {ok: false, error_code, message} 모양으로 바꿔 돌려준다(예외를 던지지 않음).
+// timeout(ms)을 주면 그 시간이 지나면 요청을 끊고 TIMEOUT 오류를 돌려준다.
 async function api(path, options = {}) {
   const { timeout, body, ...rest } = options;
   const init = { ...rest, headers: { "Content-Type": "application/json" } };
   if (body !== undefined) init.body = JSON.stringify(body);
+  // AbortController: 진행 중인 fetch를 중간에 끊는 장치. 시간 초과에 쓴다.
   const ctrl = new AbortController();
   init.signal = ctrl.signal;
   const timer = timeout ? setTimeout(() => ctrl.abort(), timeout) : null;
@@ -64,17 +73,23 @@ async function api(path, options = {}) {
   try {
     data = await res.json();
   } catch (e) {
+  // 응답이 JSON이 아니면(서버 오류 HTML 등) 읽기 실패로 처리
     return { ok: false, error_code: "NETWORK_ERROR", message: `서버 응답을 읽지 못했습니다 (HTTP ${res.status})` };
   }
+  // HTTP 400~500대: 서버가 준 오류 코드·메시지를 그대로 옮긴다
   if (!res.ok) {
     return { ok: false, error_code: data.error_code || `HTTP_${res.status}`, message: data.message || "", field: data.field };
   }
   return data;
 }
 
+// api() 결과가 실패 모양인가?
 function failed(r) { return r && r.ok === false; }
+// 실패 결과를 화면용 한 줄로. 예: '오류 (VALIDATION_ERROR, title): title는 2~100자여야 합니다'
 function errorText(r) { return `오류 (${r.error_code}${r.field ? ", " + r.field : ""}): ${r.message}`; }
 
+// 역할: 요소를 만들고 글자는 textContent로만 넣는다. 이 파일의 화면 그리기는 모두 이 함수를 지난다.
+// 예: el("a", "제목", { href: "/posts/3" }) → <a href="/posts/3">제목</a>
 function el(tag, text, attrs = {}) {
   const node = document.createElement(tag);
   if (text !== undefined && text !== null) node.textContent = text;
@@ -82,6 +97,7 @@ function el(tag, text, attrs = {}) {
   return node;
 }
 
+// 역할: 버튼을 잠그고(중복 클릭 방지) 작업이 끝나면 성공이든 실패든 다시 푼다. aria-busy는 화면 낭독기에 '처리 중'을 알린다.
 async function withBusy(button, fn) {
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
@@ -91,16 +107,20 @@ async function withBusy(button, fn) {
   }
 }
 
+// '2026-12-15T09:30:00+09:00' → '2026-12-15 09:30'
 function shortTime(iso) { return (iso || "").slice(0, 16).replace("T", " "); }
 
+// 역할: 글 링크 하나. 글 번호가 1 이상 정수가 아니면 0으로 바꿔, 서버 값이 이상해도 엉뚱한 주소가 만들어지지 않게 한다.
 function postLink(post, newTab = false, hash = "") {
   const pid = Number(post.post_id ?? post.id);
   const safeId = Number.isInteger(pid) && pid > 0 ? pid : 0;
   const a = el("a", `#${safeId} ${post.title}`, { href: `/posts/${safeId}${hash}` });
   if (newTab) { a.target = "_blank"; a.rel = "noopener"; }
+  // 새 탭으로 열 때 noopener: 열린 페이지가 원래 창(window.opener)을 조작하지 못하게 한다
   return a;
 }
 
+// 역할: 태그 목록 → 태그 뱃지들. clickable이면 누를 때 그 태그로 목록을 거른다.
 function tagBadges(tags, clickable = false) {
   const span = el("span", null, { class: "tags" });
   for (const t of tags || []) {
@@ -113,6 +133,7 @@ function tagBadges(tags, clickable = false) {
   return span;
 }
 
+// 역할: 참고 글 목록 그리기. rich면 카드 모양(벡터 점수, 키워드 점수, 발췌), 아니면 링크 + 유사도 한 줄
 function renderReferences(list, refs, newTab = false, rich = false) {
   list.replaceChildren();
   if (!refs || refs.length === 0) {
@@ -140,6 +161,7 @@ function renderReferences(list, refs, newTab = false, rich = false) {
   }
 }
 
+// 역할: Agent 실행 단계 기록(steps)을 줄마다 그린다: 단계 번호, tool 이름, 성공/실패, 걸린 시간, 누가 불렀나(kind), 막힌 이유, 인자 앞 120자
 function renderTrace(ol, steps) {
   ol.replaceChildren();
   for (const s of steps || []) {
@@ -161,6 +183,7 @@ function renderTrace(ol, steps) {
   }
 }
 
+// 역할: Agent 답 그리기: 정상 종료가 아니면 멈춘 이유를 먼저, 그다음 답, 마지막에 경고들
 function renderAnswer(box, res) {
   box.replaceChildren();
   if (res.stop_reason && res.stop_reason !== "final_answer") {
@@ -171,6 +194,7 @@ function renderAnswer(box, res) {
 }
 
 // ---------- 1. 목록 (/) ----------
+// 역할: 목록 화면 전체 준비 (통계·태그 막대·태그 칩 → 목록 불러오기 → 빠른 AI 패널 → 자동 새로고침)
 async function initList() {
   const form = $("#search");
   const status = $("#status");
@@ -179,6 +203,7 @@ async function initList() {
   const urlParams = new URLSearchParams(location.search);
   const initialTag = urlParams.get("tag") || "";
 
+  // 상위 태그 6개를 가로 막대로 그린다. 막대 길이 = 가장 많은 태그 대비 비율(최소 4%)
   function renderTagBars(tags) {
     const barsEl = $("#tag-bars");
     const stackEl = $("#tag-stack");
@@ -226,6 +251,7 @@ async function initList() {
     }
   }
 
+  // 통계 숫자 칸 채우기. 실패하면 null을 돌려주어 아래 태그 칩 만들기를 건너뛴다
   async function loadStats() {
     const stats = await api("/api/stats");
     if (failed(stats)) return null;
@@ -262,6 +288,7 @@ async function initList() {
     }
   }
 
+  // 지금 고른 태그의 칩만 강조 표시
   function updateChipActive(activeTag) {
     for (const btn of chips.querySelectorAll(".chip")) {
       const tag = btn.getAttribute("data-tag") || "";
@@ -285,6 +312,8 @@ async function initList() {
     }
   }
 
+  // 역할: 검색 조건으로 /api/posts를 불러 표를 다시 그린다.
+  // '의미 검색'을 켜고 검색어가 있을 때만 semantic=1을 보낸다(서버가 RAG 벡터 검색으로 바꾼다).
   async function load() {
     const params = new URLSearchParams();
     const q = form.elements.q.value.trim();
@@ -309,6 +338,7 @@ async function initList() {
   form.addEventListener("submit", (e) => { e.preventDefault(); load(); });
 
   // ---------- 인라인 AI 요약 & 빠른 도우미 드로어 ----------
+  // --- 풀이: '드로어'는 목록 화면 옆에 펼쳐지는 작은 AI 패널을 말한다. 목록 요약과 빠른 질문 답변을 여기서 한다.
   const quickPanel = $("#quick-ai-panel");
   const quickBtn = $("#btn-quick-ai");
   const quickAskForm = $("#quick-ask-form");
@@ -316,12 +346,14 @@ async function initList() {
   const quickResult = $("#quick-ai-result");
   const quickSummaryWrap = $("#quick-summary-wrap");
 
+  // 서버의 캐시 적중 방식(match_mode) → 화면 이름. '0-API'는 외부 API를 한 번도 안 불렀다는 뜻이다.
   const MATCH_MODE_LABEL = {
     exact_0api: "⚡ 0-API 완전일치",
     token_0api: "⚡ 0-API 토큰 역인덱스 적중",
     hybrid_neural: "⚡ 하이브리드 신경망 캐시 적중",
   };
 
+  // 역할: 저장된 빠른 답변 캐시를 칩으로 보여 준다(목록 요약 캐시는 뺀다). 칩을 누르면 그 질문을 다시 묻고, ×는 캐시 1건 삭제
   async function refreshQuickCacheChips() {
     const res = await api("/api/rag/cache?limit=6");
     if (failed(res)) return;
@@ -347,6 +379,7 @@ async function initList() {
       const del = el("button", "×", { type: "button", class: "chip-del", title: "이 빠른 답변 제거", "aria-label": "빠른 답변 제거" });
       del.addEventListener("click", (e) => {
         e.stopPropagation();
+        // ×를 눌렀을 때 바깥 칩의 클릭(질문 다시 묻기)까지 같이 실행되지 않게 막는다
         withBusy(del, async () => {
           const r = await api(`/api/rag/cache/${item.id}`, { method: "DELETE" });
           if (failed(r)) {
@@ -363,6 +396,7 @@ async function initList() {
     wrap.hidden = false;
   }
 
+  // 역할: 지금 목록 조건(검색어·태그·최근 7일)으로 '목록 요약'을 요청한다. 걸린 시간은 브라우저에서 잰 값이다.
   async function runBoardSummary() {
     const btn = $("#btn-resummarize");
     const q = form.elements.q.value.trim() || null;
@@ -389,6 +423,8 @@ async function initList() {
     });
   }
 
+  // 역할: 빠른 패널에서 질문하기. mode가 quick_rag면 /api/rag/quick(캐시 우선 RAG), 아니면 /api/agent/run(Agent)
+  // 결과 칸: 적중 방식·시간 뱃지 → (있으면) 1차 요약 → 답 → 참고 글
   async function runQuickQuestion(question, mode) {
     const trimmed = (question || "").trim();
     if (trimmed.length < 2) {
@@ -422,6 +458,7 @@ async function initList() {
         if (r.cache_hit) {
           const modeLabel = MATCH_MODE_LABEL[r.match_mode] || "⚡ 신경망 캐시 즉시 응답";
           const apiNote = r.match_mode && r.match_mode.endsWith("0api") ? "외부 API 0회" : "채팅 LLM 0회";
+          // match_mode가 '0api'로 끝나면 임베딩도 안 불렀고, 아니면 임베딩은 불렀지만 채팅 LLM은 안 불렀다는 뜻
           meta.append(
             el("span", `${modeLabel} (유사도 ${r.cache_similarity.toFixed(3)})`, { class: "pill pill-ok" }),
             el("span", `${ms}ms · ${apiNote}`, { class: "pill pill-muted" })
@@ -435,6 +472,7 @@ async function initList() {
           meta.append(el("span", "근거 부족 (LLM 호출 생략)", { class: "pill pill-warn" }));
         }
         if (r.quick_summary && r.sufficient_evidence && r.quick_summary !== r.answer) {
+        // 요약이 답과 같으면 두 번 보여 주지 않는다
           sumBox.textContent = `[핵심 빠른 요약]\n${r.quick_summary}`;
           sumBox.hidden = false;
         } else {
@@ -462,6 +500,7 @@ async function initList() {
     });
   }
 
+  // 패널 열기: 검색어가 2자 이상이면 그걸로 바로 질문하고, 없으면 목록 요약부터 보여 준다
   quickBtn.addEventListener("click", () => {
     const opening = quickPanel.hidden;
     quickPanel.hidden = !opening;
@@ -484,11 +523,14 @@ async function initList() {
   });
 
   // 전용 창에서도 실시간 반영: 뒤로가기 복귀·창 포커스 복귀·15초 주기 자동 갱신(입력 중이 아닐 때)
+  // --- 풀이: 다른 탭에서 글을 쓰고 돌아와도 목록이 바뀌어 있게 하는 장치 3가지:
+  // --- (1) 뒤로가기로 돌아온 경우(pageshow persisted) (2) 창에 다시 포커스가 왔고 마지막 갱신 뒤 4초가 지난 경우 (3) 15초마다. 단, 입력 칸에 커서가 있으면 건너뛴다.
   let lastSync = Date.now();
   async function syncListSilently() {
     lastSync = Date.now();
     if (document.hidden) return;
     if (form.elements.semantic.checked && form.elements.q.value.trim()) return;
+    // 의미 검색 결과를 보고 있을 때는 자동 갱신으로 순서가 바뀌지 않게 건너뛴다(API 비용도 아낌)
     await Promise.all([loadStats(), load()]);
   }
   window.addEventListener("pageshow", (e) => { if (e.persisted) syncListSilently(); });
@@ -502,6 +544,7 @@ async function initList() {
 }
 
 // ---------- 2. 상세 (/posts/<id>) ----------
+// 역할: 댓글 한 줄 만들기. 내가 쓴 댓글(can_delete)이면 삭제 버튼을 붙인다.
 function commentItem(c, onDelete) {
   const li = el("li");
   const head = el("div", null, { class: "comment-head" });
@@ -515,8 +558,10 @@ function commentItem(c, onDelete) {
   return li;
 }
 
+// 역할: 상세 화면 준비: 글 불러오기 → 삭제 버튼(내 글일 때) → 댓글 → 유사 글 → AI 요약 버튼 → 댓글 쓰기
 async function initDetail() {
   const id = Number(document.body.dataset.postId);
+  // 글 번호는 서버가 HTML의 data-post-id에 넣어 준다 (app.py의 post_detail)
   const status = $("#status");
   status.textContent = "불러오는 중...";
   const post = await api(`/api/posts/${id}`);
@@ -571,6 +616,7 @@ async function initDetail() {
   $("#post").hidden = false;
 
   // 유사 게시글 자동 로드 (LLM 호출 0회)
+  // --- 풀이: 서버가 이미 저장된 벡터만 비교하므로 LLM·임베딩 호출이 없다(rag.related_posts).
   const rel = await api(`/api/posts/${id}/related`);
   if (!failed(rel) && rel.related && rel.related.length) {
     const ul = $("#related-list");
@@ -584,6 +630,7 @@ async function initDetail() {
   }
 
   const summaryBox = $("#summary");
+  // AI 요약 버튼: Agent를 thread_summary 모드로 실행. 정리된 결과(structured_result)가 오면 핵심 질문/흐름/결론 3칸으로, 아니면 답 문장 그대로
   $("#summarize").addEventListener("click", (e) =>
     withBusy(e.currentTarget, async () => {
       summaryBox.replaceChildren(el("p", "Agent가 댓글 흐름을 분석 중입니다...", { class: "muted" }));
@@ -621,6 +668,7 @@ async function initDetail() {
     })
   );
 
+  // 댓글 쓰기: 저장 후 목록 끝에 붙이고, RAG 반영(재인덱싱) 성공 여부를 알려 준다
   const form = $("#comment-form");
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -644,26 +692,32 @@ async function initDetail() {
 }
 
 // ---------- 3. 글쓰기 & 통합 시나리오 (/posts/new) ----------
+// '#RAG, 임베딩 , ' → ['RAG', '임베딩'] (앞의 #과 빈 칸 제거)
 function splitTags(text) {
   return text.split(",").map((t) => t.trim().replace(/^#+/, "").trim()).filter(Boolean);
 }
 
+// 결과의 실패 목록에서 그 tool의 실패 사유를 찾아 ' (코드: 메시지)'로. 없으면 빈 문자열
 function failureOf(res, tool) {
   const f = (res.failures || []).find((x) => x.tool === tool);
   return f ? ` (${f.error_code}: ${f.message})` : "";
 }
 
+// 역할: 글쓰기 화면 준비 (예시 채우기, AI 초안 생성, AI로 점검, 제목·태그 적용, 저장)
 function initNew() {
   const form = $("#post-form");
   const review = $("#review");
   const status = $("#review-status");
   const bodyReady = () => form.elements.body.value.trim().length >= 5;
+  // 본문이 5자 이상일 때만 'AI로 점검' 버튼을 켠다 (서버 검사 기준과 같음)
   const syncReviewBtn = () => {
+    // 점검 실행 중(aria-busy)에는 입력이 바뀌어도 버튼을 다시 켜지 않는다
     if (review.getAttribute("aria-busy") !== "true") review.disabled = !bodyReady();
   };
   form.elements.body.addEventListener("input", syncReviewBtn);
 
   // 시연 예시 원클릭 채우기 (과제 통합 시나리오 공식 예시)
+  // --- 풀이: 과제 문서에 나온 통합 시나리오 예시 문장을 한 번에 채운다. 제목은 일부러 비워 AI 제목 추천을 보여 주려는 것이다.
   $("#fill-demo-draft").addEventListener("click", () => {
     form.elements.title.value = "";
     form.elements.author.value = form.elements.author.value || "student01";
@@ -672,6 +726,7 @@ function initNew() {
   });
 
   // AI 초안 생성 (MCP: create_post_draft)
+  // --- 풀이: Agent를 거치지 않고 MCP tool create_post_draft를 /api/mcp/call로 바로 부른다. 결과로 제목·본문·태그(최대 5개) 칸을 채운다.
   $("#gen-draft").addEventListener("click", (e) =>
     withBusy(e.currentTarget, async () => {
       const topic = $("#draft-topic").value.trim();
@@ -706,6 +761,8 @@ function initNew() {
     })
   );
 
+  // 역할: 'AI로 점검' 결과(structured_result)를 칸별로 그린다: 중복 등급, 관련 글, 권장, 개선 제목, 태그, 사용 tool, 실행 기록, 전체 답.
+  // 중복이 high면 '기존 글에 댓글 달기' 바로가기를 띄운다.
   function renderReview(res) {
     const sr = res.structured_result || {};
     const levelCell = $("#cell-level");
@@ -766,11 +823,13 @@ function initNew() {
     status.textContent = `${stop}요청 유형: ${TYPE_LABEL[res.request_type] || res.request_type}${perf}`;
 
     const apply = $("#apply");
+    // 제목·태그 추천이 하나도 없으면 '적용' 버튼을 끈다. 추천 값은 버튼의 data-* 속성에 담아 둔다.
     apply.disabled = !sr.improved_title && !(sr.tags && sr.tags.length);
     apply.dataset.title = sr.improved_title || "";
     apply.dataset.tags = JSON.stringify(sr.tags || []);
   }
 
+  // 'AI로 점검': 화면의 제목·본문을 draft로 묶어 Agent를 draft_review 모드로 실행 (서버에서 duplicate_check 유형이 된다)
   review.addEventListener("click", () =>
     withBusy(review, async () => {
       status.textContent = "Agent가 유사글 검색·상세 확인·제목/태그 추천을 실행 중입니다...";
@@ -788,6 +847,7 @@ function initNew() {
     }).finally(syncReviewBtn)
   );
 
+  // '적용': 제목 칸이 비어 있을 때만 추천 제목을 넣는다(사용자가 쓴 제목은 덮지 않음). 태그는 기존 + 추천을 합쳐 대소문자 무시 중복 제거 후 5개까지
   $("#apply").addEventListener("click", (e) => {
     const { title, tags } = e.currentTarget.dataset;
     if (title && !form.elements.title.value.trim()) form.elements.title.value = title;
@@ -798,6 +858,7 @@ function initNew() {
     form.elements.tags.value = merged.slice(0, 5).join(", ");
   });
 
+  // 저장: 성공하면 새 글 상세 화면으로 이동한다
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     withBusy($("#save"), async () => {
@@ -822,6 +883,7 @@ function initNew() {
 }
 
 // ---------- 4. AI 도우미 (/assistant) ----------
+// 역할: AI 도우미 화면. 모드 rag = 캐시 우선 RAG(/api/rag/quick), agent = Agent(/api/agent/run)
 function initAssistant() {
   const form = $("#ask");
   const status = $("#status");
@@ -872,6 +934,7 @@ function initAssistant() {
         $("#out-perf").textContent = `${elapsed}ms`;
         warnEl.hidden = true;
         toolsBox.replaceChildren(tagBadges(r.cache_hit ? ["qa_cache (Semantic Hit)"] : ["rag.search (Vector+BM25)", "rag.answer", "qa_cache (BG Distill)"]));
+        // RAG 모드는 tool을 쓰지 않으므로, 대신 어떤 단계를 거쳤는지 이름표를 고정 문자열로 보여 준다
         const ansBox = $("#out-answer");
         ansBox.replaceChildren();
         if (r.quick_summary && r.sufficient_evidence && r.quick_summary !== r.answer) {
@@ -886,6 +949,7 @@ function initAssistant() {
         stopEl.textContent = STOP_LABEL[r.stop_reason] || r.stop_reason;
         stopEl.className = r.stop_reason === "final_answer" ? "pill pill-ok" : "pill pill-warn";
         const calls = r.llm_calls ? ` · chat ${r.llm_calls.chat} / embed ${r.llm_calls.embed}` : "";
+        // Agent 요청 하나가 부른 LLM 횟수 (chat = 채팅, embed = 임베딩)
         $("#out-perf").textContent = `${r.duration_ms ?? elapsed}ms${calls}`;
         if (r.warnings && r.warnings.length) {
           warnEl.textContent = `경고: ${r.warnings.join(", ")}`;
@@ -909,6 +973,7 @@ function initAssistant() {
 }
 
 // ---------- 5. AI 모니터 & MCP 워크벤치 (/monitor) ----------
+// 역할: 모니터 화면. 상태 숫자·로그를 불러오고, MCP 워크벤치(tool 직접 실행)와 재인덱싱 버튼을 준비한다.
 async function initMonitor() {
   const select = $("#mcp-select");
   const desc = $("#mcp-desc");
@@ -916,6 +981,7 @@ async function initMonitor() {
   const outBox = $("#mcp-output");
   let catalog = [];
 
+  // 통계와 로그를 동시에 불러와 그린다. 워크벤치 실행·재인덱싱 뒤에도 다시 부른다.
   async function refreshAll() {
     const [stats, logs] = await Promise.all([api("/api/stats"), api("/api/logs")]);
     if (!failed(stats)) {
@@ -961,6 +1027,7 @@ async function initMonitor() {
       const tbody = $("#tool-log-rows");
       tbody.replaceChildren();
       const statusCounts = { good: 0, ok: 0, poor: 0 };
+      // tool 로그를 성공(good) / 검증 실패·못 찾음·막힘(ok) / 실행 오류(poor) 셋으로 센다
       const toolCounts = {};
       for (const t of logs.tool_logs) {
         if (t.status === "success") statusCounts.good += 1;
@@ -1020,6 +1087,7 @@ async function initMonitor() {
     }
   }
 
+  // MCP로 내놓은 tool 목록으로 선택 상자를 채우고, 고르면 설명과 성공 예시 인자를 보여 준다
   const toolsRes = await api("/api/mcp/tools");
   if (!failed(toolsRes)) {
     catalog = toolsRes.tools || [];
@@ -1046,6 +1114,7 @@ async function initMonitor() {
   $("#mcp-run").addEventListener("click", (e) =>
     withBusy(e.currentTarget, async () => {
       let parsed;
+      // 인자 칸의 JSON이 깨졌으면 서버에 보내지 않고 화면에서 바로 알린다
       try {
         parsed = JSON.parse(argsInput.value || "{}");
       } catch (err) {
@@ -1069,6 +1138,7 @@ async function initMonitor() {
       const note = $("#reindex-status");
       note.textContent = "전체 게시글 배치 재인덱싱 중...";
       const r = await api("/api/rag/reindex", { method: "POST", timeout: 60000 });
+      // 전체 재인덱싱은 오래 걸릴 수 있어 대기 한도를 60초로 둔다
       note.textContent = failed(r) ? errorText(r) : `완료: ${r.ok}/${r.posts}개 글, 총 ${r.chunks}개 청크 인덱싱됨`;
       refreshAll();
     })
@@ -1078,6 +1148,7 @@ async function initMonitor() {
 }
 
 // ---------- 상단 공통 컨트롤 (뒤로가기 · 새로고침 · 라이트/다크 테마 전환) ----------
+// 역할: 모든 화면 위쪽 버튼(테마, 뒤로가기, 새로고침). 테마 선택은 localStorage에 저장해 다음 방문 때도 유지한다.
 function initHeaderControls() {
   const savedTheme = localStorage.getItem("board-theme");
   if (savedTheme === "light" || savedTheme === "dark") {
@@ -1088,6 +1159,7 @@ function initHeaderControls() {
     if (!themeBtn) return;
     const cur = document.documentElement.getAttribute("data-theme");
     const isDark = cur ? cur === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    // 저장된 테마가 없으면 운영체제 설정(prefers-color-scheme)을 따른다
     themeBtn.textContent = isDark ? "라이트" : "다크";
   };
   syncThemeLabel();
@@ -1104,6 +1176,7 @@ function initHeaderControls() {
   const back = $("#nav-back");
   if (back) {
     back.addEventListener("click", () => {
+      // 이 탭에 이전 기록이 없으면(새 탭으로 연 경우) 목록으로 보낸다
       if (history.length > 1) history.back();
       else location.href = "/";
     });
@@ -1115,5 +1188,6 @@ function initHeaderControls() {
 }
 
 initHeaderControls();
+// body의 data-page 값(list, detail, new, assistant, monitor)에 맞는 화면 함수 하나만 실행한다. ?.()는 값이 없으면 아무것도 안 한다.
 const PAGES = { list: initList, detail: initDetail, new: initNew, assistant: initAssistant, monitor: initMonitor };
 PAGES[document.body.dataset.page]?.();
