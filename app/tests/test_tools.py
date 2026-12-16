@@ -58,6 +58,12 @@ assert not res["insufficient"] and res["sources"]
 # tool 성공
 assert call("get_post", {"post_id": 1})["result"]["title"].startswith("프로세스")
 assert call("search_posts", {"tag": "pintos", "limit": 10})["result"]["count"] == 4
+top = call("search_posts", {"query": "프로세스와 스레드 차이"})["result"]["posts"][0]
+assert top["id"] == 1 and "스레드" in top["snippet"] and not top["snippet"].startswith("[#")  # 조각만 주고 제목 줄은 뺀다
+assert top["complete"] is False  # #1은 댓글까지 300자를 넘어 조각이 2개라 snippet이 글 전체가 아니다
+cors = [p for p in mcp_tools.search_posts("Flask CORS 오류")["posts"] if p["id"] == 26]
+assert cors and cors[0]["complete"] is True and "student18" in cors[0]["snippet"]  # 조각 하나에 댓글까지 다 들어간 글
+assert "snippet" not in call("search_posts", {"tag": "pintos"})["result"]["posts"][0]  # 검색어가 없으면 조각도 없다
 week = call("search_posts", {"date_from": "2026-12-07", "date_to": "2026-12-11", "limit": 50})["result"]
 assert week["count"] > 5 and "RAG" in week["tag_counts"]
 dup = call("detect_duplicate", {"title": "프로세스와 스레드 차이, 문맥 교환 비용이 헷갈립니다"})["result"]
@@ -84,7 +90,7 @@ for name, args, code in [
 
 # 호출 로그
 logs = db.recent_logs("tool_logs", 100)
-assert len(logs) == 16 and any(not log["ok"] for log in logs)
+assert len(logs) == 18 and any(not log["ok"] for log in logs)
 
 # Agent 가드: 같은 tool+입력 반복 차단, 같은 tool 횟수 제한
 r = agent.Runner()
@@ -165,6 +171,20 @@ assert edited["tags"] == ["나", "다"] and edited["updated_at"] and len(edited[
 assert searched("wibblefrob") == [] and searched("quuxzap") == [post["id"]]  # 글 수가 그대로여도 검색이 알아챈다
 assert web.post(url + "/hidden", json={"hidden": True}).get_json()["hidden"] == 1
 assert searched("quuxzap") == [] and db.page_posts("", 0, 0)[0] == total - 1 and post["id"] not in [p["id"] for p in db.list_posts()]
+# 검색은 걸린 글만 읽어도 전부 읽고 고른 것과 같고, 숨긴 글과 그 글에만 있는 태그는 빠진다
+everyone = {p["id"]: p for p in db.list_posts()}
+assert db.visible_tags() == {t for p in everyone.values() for t in p["tags"]} and "다" not in db.visible_tags()
+# 기간과 태그를 SQL에서 걸러도 전부 읽고 파이썬에서 거른 것과 같다 (순서 포함)
+brief = lambda ps: [mcp_tools._brief(p) for p in ps]  # noqa: E731
+in_week = lambda p: "2026-12-07" <= p["created_at"][:10] <= "2026-12-11"  # noqa: E731
+assert brief(db.find_posts()) == brief(everyone.values())
+assert brief(db.find_posts(None, "2026-12-07", "2026-12-11")) == brief(filter(in_week, everyone.values())) != []
+assert brief(db.find_posts("PINTOS")) == brief(p for p in everyone.values() if "pintos" in p["tags"]) != []
+assert brief(db.find_posts("RAG", "2026-12-07", "2026-12-11")) == brief(p for p in everyone.values() if "RAG" in p["tags"] and in_week(p))
+# ids를 주면 그 글들 중에서만 (검색어 검색 경로): 숨긴 글은 빠지고, 태그·기간 조건도 같은 SQL로 걸린다
+some = [1, 2, 22, post["id"]]
+assert brief(db.find_posts(ids=some)) == brief(p for p in everyone.values() if p["id"] in some) and db.find_posts(ids=[]) == []
+assert brief(db.find_posts("PINTOS", ids=some)) == brief(p for p in everyone.values() if p["id"] in some and "pintos" in p["tags"])
 for tool in ("get_post", "summarize_thread"):
     assert call(tool, {"post_id": post["id"]})["error"]["code"] == "NOT_FOUND"  # 번호를 알아도 AI는 읽지 못한다
 hidden = web.get("/api/posts?hidden=1").get_json()
@@ -242,6 +262,13 @@ try:
 except llm.LLMError:
     pass
 assert loop.calls == agent.MAX_STEPS + 1 and r.count == {"get_post": 1} and r.steps[-1]["type"] == "limit"
+# 출처 검사: tool로 본 글(#1)만 남고, 본 적 없는 글 번호(#3, #4)는 지워진다. 댓글 id는 글 번호로 치지 않는다
+script = iter([reply_with(function_call=NS(name="get_post", args={"post_id": 1}, id="x")),
+               reply_with(text="스택은 따로 [#1]. TLB는 [#1, #3] 참고. 세마포어는 [#4].")])
+fake_llm(lambda: next(script))
+cited = agent.run("프로세스와 스레드 차이")
+assert cited["mode"] == "llm" and cited["answer"].startswith("스택은 따로 [#1]. TLB는 [#1] 참고. 세마포어는 (출처 확인 안 됨).")
+assert agent._shown_ids("get_post", db.get_post(1)) == {1}
 llm._client, llm._blocked_until = None, {}
 
 # 비슷한 글: 자기 자신은 빼고, 없는 글이면 빈 목록 (여기서는 TF-IDF)

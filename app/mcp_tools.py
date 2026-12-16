@@ -72,20 +72,17 @@ def _brief(p, score=None):
 
 # ---------- tools ----------
 def search_posts(query=None, tag=None, date_from=None, date_to=None, limit=5):
-    """키워드(유사도), 태그, 기간으로 게시글 검색."""
-    posts = {p["id"]: p for p in db.list_posts()}
-
-    def keep(p):
-        day = p["created_at"][:10]
-        return ((not tag or tag.lower() in (t.lower() for t in p["tags"]))
-                and (not date_from or day >= date_from) and (not date_to or day <= date_to))
-
+    """키워드(유사도), 태그, 기간으로 게시글 검색. 태그와 기간은 검색어가 있든 없든 db.find_posts(SQL) 한 곳에서 거른다."""
     if query:
-        hits = rag.search_posts(query, k=len(posts))
-        result = [_brief(posts[h["post_id"]], h["score"]) for h in hits
-                  if rag.reaches(h) and keep(posts[h["post_id"]])]
+        hits = [h for h in rag.search_posts(query, k=None) if rag.reaches(h)]  # k=None: 점수 기준을 넘는 글 전부
+        posts = {p["id"]: p for p in db.find_posts(tag, date_from, date_to, ids=[h["post_id"] for h in hits])}
+        # snippet: 질문과 가장 가까운 조각 (앞줄 "[#id] 제목"은 빼고). 이것만으로 답할 수 있으면 get_post를 또 부르지 않는다
+        # complete: 글과 댓글이 조각 하나에 다 들어가서 snippet이 곧 글 전체다
+        result = [{**_brief(posts[h["post_id"]], h["score"]), "snippet": h["chunk"].split("\n", 1)[-1],
+                   "complete": len(h["chunks"]) == 1} for h in hits
+                  if h["post_id"] in posts]  # 숨겼거나 태그·기간이 안 맞는 글은 posts에 없다
     else:
-        result = [_brief(p) for p in posts.values() if keep(p)]
+        result = [_brief(p) for p in db.find_posts(tag, date_from, date_to)]  # 기간과 태그는 SQL에서 거른다
     return {"count": len(result), "posts": result[:limit],
             "tag_counts": dict(Counter(t for r in result for t in r["tags"]).most_common(10))}
 
@@ -124,7 +121,7 @@ def suggest_tags(title, body=""):
             continue
         for t in db.get_post(h["post_id"])["tags"]:
             score[t] += h["score"]
-    all_tags = {t for p in db.list_posts() for t in p["tags"]}
+    all_tags = db.visible_tags()
     lowered = text.lower()
     for t in all_tags:
         if re.search(rf"(?<![a-z0-9]){re.escape(t.lower())}(?![a-z0-9])", lowered):  # "UDP"에 "DP"가 걸리지 않게
@@ -146,6 +143,8 @@ def _s(desc, **kw):
 
 TOOLS = {
     "search_posts": (search_posts, "키워드(의미 유사도), 태그, 기간(YYYY-MM-DD)으로 게시글을 검색한다. "
+                     "query가 있으면 글마다 질문과 가장 가까운 본문 조각(snippet)도 준다. complete가 true면 snippet이 글과 댓글 전체이므로 get_post를 부르지 않는다. "
+                     "complete가 false이고 snippet으로 부족할 때만 get_post로 전체를 읽는다. "
                      "query 없이 기간만 주면 그 기간의 글 목록과 태그 빈도(tag_counts)를 돌려준다.", {
         "type": "object", "properties": {
             "query": _s("검색어", maxLength=500), "tag": _s("태그 이름"),

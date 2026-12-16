@@ -86,6 +86,47 @@ def list_posts():
                 for r in c.execute("SELECT * FROM posts WHERE hidden = 0 ORDER BY created_at DESC, id DESC")]
 
 
+def _tags_in(c, ids):
+    """{글 번호: [태그]} — ids에 있는 글만. ids는 json_each로 넘겨서 글 번호가 많아도 SQL 변수 개수 한도에 걸리지 않게."""
+    tags = defaultdict(list)
+    for r in c.execute("""SELECT pt.post_id, t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
+                          WHERE pt.post_id IN (SELECT value FROM json_each(?)) ORDER BY t.name""", (json.dumps(ids),)):
+        tags[r["post_id"]].append(r["name"])
+    return tags
+
+
+def find_posts(tag=None, date_from=None, date_to=None, ids=None):
+    """숨기지 않은 글 중 태그와 기간(YYYY-MM-DD, 양 끝 포함)이 맞는 글을 최신순으로. ids를 주면 그 글들 중에서만.
+    거르기는 SQL이 하고, 본문은 읽지 않는다."""
+    where, args = "WHERE hidden = 0", []
+    if ids is not None:  # 검색에 걸린 글만 읽는다. json_each라 글 번호가 많아도 SQL 변수 개수 한도에 걸리지 않는다
+        where += " AND id IN (SELECT value FROM json_each(?))"
+        args.append(json.dumps(list(ids)))
+    if tag:  # 태그 대소문자 무시는 page_posts와 같은 방식 (영문만)
+        where += """ AND id IN (SELECT pt.post_id FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
+                                WHERE t.name = ? COLLATE NOCASE)"""
+        args.append(tag)
+    if date_from:
+        where += " AND substr(created_at, 1, 10) >= ?"
+        args.append(date_from)
+    if date_to:
+        where += " AND substr(created_at, 1, 10) <= ?"
+        args.append(date_to)
+    with conn() as c:
+        rows = [dict(r) for r in c.execute(f"""SELECT id, title, author, created_at,
+                    (SELECT COUNT(*) FROM comments WHERE post_id = posts.id) AS comment_count
+                    FROM posts {where} ORDER BY created_at DESC, id DESC""", args)]
+        tags = _tags_in(c, [r["id"] for r in rows])
+    return [{**r, "tags": tags.get(r["id"], [])} for r in rows]
+
+
+def visible_tags():
+    """숨기지 않은 글에 붙은 태그 이름들."""
+    with conn() as c:
+        return {r[0] for r in c.execute("""SELECT DISTINCT t.name FROM tags t JOIN post_tags pt ON pt.tag_id = t.id
+                                           JOIN posts p ON p.id = pt.post_id WHERE p.hidden = 0""")}
+
+
 def page_posts(tag, limit, offset, hidden=False):
     """최신순 글 중 한 쪽만 DB에서 읽는다. (조건에 맞는 전체 글 수, 글 목록). tag가 ""이면 모든 글, hidden이면 숨긴 글만"""
     where, args = "WHERE hidden = ?", (int(hidden),)

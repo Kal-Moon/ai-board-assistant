@@ -83,6 +83,7 @@ class Runner:
 
     def __init__(self):
         self.steps, self.seen, self.count, self.failures = [], {}, {}, []
+        self.post_ids = set()  # tool 결과로 모델에게 보여 준 글 번호 (답변 출처 검사용)
 
     def call(self, name, args):
         key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
@@ -97,6 +98,8 @@ class Runner:
             self.count[name] = self.count.get(name, 0) + 1
             if not out["ok"]:
                 self.failures.append(f"{name}: {out['error']['message']}")
+            else:
+                self.post_ids |= _shown_ids(name, out["result"])
         self.steps.append({"type": "tool", "tool": name, "input": args, "ok": out["ok"],
                            "output": out if not out["ok"] else _short(out["result"])})
         return out
@@ -104,6 +107,19 @@ class Runner:
     @property
     def tools_used(self):
         return list(dict.fromkeys(s["tool"] for s in self.steps if s["type"] == "tool" and s["ok"]))
+
+
+def _shown_ids(name, result):
+    """tool 결과에 나온 글 번호들. get_post 결과의 댓글 id는 글 번호가 아니라서 tool마다 정해 둔 자리만 본다."""
+    if name == "search_posts":
+        return {p["id"] for p in result["posts"]}
+    if name == "detect_duplicate":
+        return {p["id"] for p in result["similar_posts"]}
+    if name == "get_post":
+        return {result["id"]}
+    if name == "summarize_thread":
+        return {result["post_id"]}
+    return set()
 
 
 def _short(result):
@@ -217,6 +233,7 @@ def run(request, draft=None, post_id=None):
     r = Runner()
     try:
         answer, mode = run_llm(request, intent, post_id, r), "llm"
+        answer = rag.check_citations(answer, r.post_ids)[0]  # tool로 본 적 없는 글 번호는 출처에서 지운다
     except llm.LLMError as e:
         r.steps.append({"type": "llm_error", "message": str(e)[:200]})
         r.seen.clear(); r.count.clear()  # LLM 단계에서 부른 tool도 fallback이 다시 부를 수 있게 (로그는 유지)
