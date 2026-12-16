@@ -2,7 +2,16 @@
 
 ## 1. 프로젝트 소개
 
-<!-- 프로젝트 목적, 해결하려는 사용자 문제, 핵심 기능 요약 -->
+**AI Board Assistant**는 크래프톤 정글 학습 게시판에 **하이브리드 RAG**, **표준 `stdio` MCP 서버**, **Gemini Function Calling 기반 AI Agent**를 단계적으로 결합한 AI 게시판 도우미 웹 애플리케이션입니다.
+
+- **해결하려는 사용자 문제**
+  - 학습 게시판에 유사한 개념 질문(예: 프로세스/스레드, 컨텍스트 스위칭, RAG chunking)이 반복 등록되어 검색·아카이브 효율이 떨어집니다.
+  - 댓글이 긴 게시글의 핵심 결론을 파악하거나, 질문 초안의 제목·태그를 정리하고, 최근 게시판의 주요 주제를 한눈에 보기 어렵습니다.
+- **핵심 기능 요약**
+  1. **게시판 CRUD & 시드 데이터**: 게시글 작성/조회/수정/삭제, 댓글 작성, 태그 관리 및 정글 학습 주제 시드 데이터 32개(댓글 40개)
+  2. **하이브리드 RAG 질의응답**: SQLite 벡터 검색 + FTS5 `trigram` BM25 + RRF 결합, 출처 표기 및 근거 부족 시 거절·출처 숨김
+  3. **표준 `stdio` MCP 서버**: FastAPI 백엔드를 감싼 5개 MCP Tool(`list_posts`, `get_post`, `search_posts`, `ask_board_rag`, `generate_post_draft`) + 입력 검증·오류 응답·JSONL 호출 로그
+  4. **MCP 연동 AI Agent & 통합 시나리오**: 5가지 요청 유형 자동 분류, 실제 MCP `stdio` 클라이언트 Tool 호출, 가드레일(최대 반복·무한 루프 방지·실패 반영), 게시글 작성 **"AI로 점검"** · 상세 **"AI 요약"** · 플로팅 **"AI 도우미(RAG/Agent 전환)"** 연동
 
 ## 2. 사용 기술
 
@@ -12,18 +21,21 @@
 - Database: SQLite (`sqlite3`)
 - AI API: Google Gemini API Free Tier (`gemini-3.5-flash-lite`, `gemini-embedding-001`)
 - Vector Store: SQLite `post_chunks` + `post_chunks_fts` (FTS5 `trigram`) 기반 **하이브리드 검색 (Vector + BM25 + RRF)**
-- MCP / Agent: (Day 4~5 연동 예정)
+- MCP / Agent: MCP Python SDK (`mcp`, FastMCP `stdio` 서버/클라이언트), Gemini Function Calling 기반 ReAct Agent, JSONL 실행 로그 (`logs/mcp_calls.jsonl`, `logs/agent_runs.jsonl`)
 
 ### 언어 및 기술 선택 이유
 
 - **Python / FastAPI (Backend)**
   - Day 2~5에서 구현할 LLM API 호출, RAG(임베딩·벡터 검색), MCP Tool, Agent까지 **Python 단일 생태계**에서 바로 연동하기 위해 Python을 선택했습니다.
-  - Flask 대신 **FastAPI**를 선택한 이유는, Python 타입 힌트와 Pydantic을 통해 API 요청 데이터를 **자동 검증**해 주기 때문입니다.
+  - Flask 대신 **FastAPI**를 선택한 이유는, Python 타입 힌트와 Pydantic을 통해 API 요청 데이터를 **자동 검증**해 주고 `async` 엔드포인트로 Agent의 `stdio` MCP 클라이언트 호출과 내부 HTTP 요청을 블로킹 없이 처리할 수 있기 때문입니다.
 - **SQLite (Database & Hybrid Search Store)**
   - 별도의 DB/검색 서버 프로세스 없이 앱 내부에서 로컬 파일(`data/board.db`)을 직접 읽고 쓰는 내장형(Embedded) DB로, 로컬 개발·시연 환경에서 설치 부담 없이 빠르게 실행할 수 있어 선택했습니다.
   - `post_chunks` 테이블(임베딩 벡터)과 SQLite 내장 전문 검색 엔진인 `post_chunks_fts`(FTS5 `trigram` BM25)를 하나의 DB 파일에서 함께 관리해, 추가 인프라나 API 비용 없이 **하이브리드 RAG**를 구현했습니다.
 - **Vanilla HTML / CSS / JavaScript (Frontend)**
   - 이번 과제의 핵심은 프런트엔드 고도화가 아니라 AI 기능(RAG·MCP·Agent) 구현이고, 게시판 UI는 최소 4개 화면만 필요하므로 React 별도 개발 서버·빌드 설정 없이 FastAPI 서버 하나로 단순하게 운영하기 위해 순수 HTML/CSS/JS(`fetch`)를 선택했습니다.
+- **표준 `stdio` MCP + JSONL 실행 로그**
+  - MCP 서버([`app/mcp/server.py`](app/mcp/server.py))가 SQLite에 직접 의존하지 않고 FastAPI HTTP API만 호출하도록 계층을 분리했고, Agent는 실제 MCP `stdio` `ClientSession`으로 연결해 표준 프로토콜 기반 동적 도구 발견·호출을 구현했습니다.
+  - MCP 호출 로그와 Agent 실행 로그는 멀티 프로세스 SQLite 쓰기 잠금 충돌을 피하고 시연·디버깅 시 바로 확인할 수 있도록 `logs/*.jsonl`로 통일했습니다.
 
 ## 3. 실행 방법과 환경 변수
 
@@ -42,25 +54,33 @@ python -m app.rag --ping "안녕하세요"
 python -m app.rag --reindex
 
 # 5. 서버 실행 (접속: http://127.0.0.1:8000)
+#    Agent 실행 시 MCP stdio 서버(python -m app.mcp.server)가 자동으로 연결됩니다.
 python -m uvicorn app.main:app --reload
+
+# 6. (선택) 전체 자동화 테스트 실행 (Board + RAG + MCP + Agent 48건)
+python -m pytest -v
 ```
 
 `.env` 환경 변수 (`.env.example` 참고):
-- `GEMINI_API_KEY`: Google AI Studio 무료 티어 API 키 (필수, RAG 임베딩 및 답변 생성에 사용)
+- `GEMINI_API_KEY`: Google AI Studio 무료 티어 API 키 (필수, RAG 임베딩 및 답변/Agent 추론에 사용)
 - `GEMINI_CHAT_MODEL`: 답변 생성 모델 (선택, 기본값: `gemini-3.5-flash-lite`, 필요 시 `gemini-4-hydrogen` 등 변경 가능)
 - `GEMINI_EMBEDDING_MODEL`: 임베딩 모델 (선택, 기본값: `gemini-embedding-001`)
 - `RAG_MIN_SCORE`: 최소 코사인 유사도 임계값 (선택, 기본값: `0.65`)
 - `DATABASE_PATH`: SQLite DB 파일 경로 (기본값: `data/board.db`)
 - `PORT`: 서버 포트 (기본값: `8000`)
+- `BOARD_API_BASE_URL`: MCP 서버가 호출할 FastAPI 주소 (기본값: `http://127.0.0.1:8000`)
+- `AGENT_MAX_STEPS`: Agent 최대 도구 호출 반복 횟수 (선택, 기본값: `5`, 범위 `1~10`)
+- `MCP_LOG_PATH`: MCP Tool 호출 로그 JSONL 경로 (선택, 기본값: `logs/mcp_calls.jsonl`)
+- `AGENT_LOG_PATH`: Agent 실행 과정 로그 JSONL 경로 (선택, 기본값: `logs/agent_runs.jsonl`)
 
 ## 4. 웹 화면 설명
 
 | 화면 | 주요 기능 |
 |---|---|
-| 게시글 목록 | 제목, 작성자, 태그, 작성일 표시 |
-| 게시글 상세 | 본문, 댓글 목록/작성, 수정·삭제, AI 요약 버튼 |
-| 게시글 작성 / 수정 | 제목, 작성자, 태그(선택), 본문(선택) 입력 및 "AI로 점검" |
-| AI 도우미 (우측 하단 창) | 어느 화면에서나 열고 닫는 플로팅 봇 창, 질문 입력, 답변 출력, 참고 게시글 표시 |
+| 게시글 목록 | 제목, 댓글 수, 작성자, 태그, 작성일 표시 및 상세 이동 |
+| 게시글 상세 | 본문, 댓글 목록/작성, 수정·삭제, **AI 요약** 버튼 (Agent `thread_summary` 실행 및 사용 Tool 표시) |
+| 게시글 작성 / 수정 | 제목, 작성자, 태그(선택), 본문(선택) 입력 및 **"AI로 점검"** (중복 가능성·관련 글·새 글/댓글 제안·추천 제목/태그 원클릭 반영·사용 Tool 표시) |
+| AI 도우미 (우측 하단 창) | 어느 화면에서나 열고 닫는 플로팅 봇 창, **`RAG` / `Agent` 모드 전환 토글**, 질문/자연어 요청 입력, 요청 유형 배지·답변·참고 게시글·사용한 Tool 표시 |
 
 ## 5. API 목록
 
@@ -68,12 +88,13 @@ python -m uvicorn app.main:app --reload
 |---|---|---|
 | `GET` | `/api/posts` | 게시글 목록 조회 |
 | `GET` | `/api/posts/<id>` | 게시글 상세 조회 |
-| `POST` | `/api/posts` | 게시글 작성 |
-| `PUT` | `/api/posts/<id>` | 게시글 수정 |
-| `DELETE` | `/api/posts/<id>` | 게시글 삭제 |
-| `POST` | `/api/posts/<id>/comments` | 댓글 작성 |
-| `POST` | `/api/rag/ask` | 게시판 데이터 기반 RAG 질의응답 |
-| `POST` | `/api/agent/run` | 자연어 요청 기반 Agent 실행 (Day 5 예정) |
+| `POST` | `/api/posts` | 게시글 작성 (RAG 인덱스 자동 동기화) |
+| `PUT` | `/api/posts/<id>` | 게시글 수정 (RAG 인덱스 자동 동기화) |
+| `DELETE` | `/api/posts/<id>` | 게시글 삭제 (RAG 인덱스 자동 제거) |
+| `POST` | `/api/posts/<id>/comments` | 댓글 작성 (RAG 인덱스 자동 동기화) |
+| `POST` | `/api/posts/search` | LLM 생성 없이 하이브리드/벡터/키워드 및 태그·기간 필터로 유사 게시글 검색 |
+| `POST` | `/api/rag/ask` | 게시판 데이터 기반 하이브리드 RAG 질의응답 |
+| `POST` | `/api/agent/run` | 자연어 요청 및 초안/게시글 컨텍스트 기반 MCP 연동 Agent 실행 |
 
 ## 6. 데이터 구조
 
@@ -85,6 +106,10 @@ SQLite(`data/board.db`)에 아래 5개 일반 테이블 + 1개 FTS5 가상 테�
 - `post_tags`: `post_id`, `tag_id`
 - `post_chunks`: `id`, `post_id`, `post_title`, `chunk_index`, `content`, `embedding`, `updated_at`
 - `post_chunks_fts` (FTS5 `trigram` 가상 테이블): `chunk_id`, `post_id`, `post_title`, `content`
+
+실행 과정 추적을 위한 JSONL 로그 파일(`logs/`, `.gitignore` 제외 대상):
+- `logs/mcp_calls.jsonl`: MCP Tool 호출 시각, Tool 이름, 입력 인자, 성공/오류 상태, 소요 시간(ms), 요약/오류 메시지
+- `logs/agent_runs.jsonl`: Agent 실행 ID(`log_id`), 요청 유형, 입력/컨텍스트, 단계 수, 사용 Tool 목록, 단계별 호출 트레이스, 참고 출처, 최종 답변, 소요 시간(ms)
 
 ## 7. RAG 구현 방식
 
@@ -100,27 +125,70 @@ SQLite(`data/board.db`)에 아래 5개 일반 테이블 + 1개 FTS5 가상 테�
 
 ## 8. MCP tool 목록
 
+[`app/mcp/server.py`](app/mcp/server.py)는 `mcp` Python SDK(`MCPServer`) 기반의 **표준 `stdio` MCP 서버**로 구현했습니다. SQLite에 직접 접근하지 않고 [`BoardApiClient`](app/mcp/client.py)를 통해 FastAPI REST API를 호출해 계층을 분리했으며, 모든 Tool 호출은 `stdout`(JSON-RPC 전용)을 오염시키지 않고 [`logs/mcp_calls.jsonl`](app/mcp/logging.py)에 `(timestamp, tool_name, arguments, status, duration_ms, result_summary, error)` 형식으로 기록됩니다.
+
 | Tool 이름 | 역할 | 입력 검증 / 오류 처리 |
 |---|---|---|
-| | | |
+| `list_posts` | 최신 게시글 목록 조회 (개수 제한 `limit`, 선택적 `tag` 필터 적용) | `limit`: `1~100` 정수(bool 거부), `tag`: 50자 이하 문자열 / 연결 실패·타임아웃·서버 오류 시 표준 `ToolError` 반환 |
+| `get_post` | 특정 게시글 ID(`post_id`)의 본문·태그·댓글 전체 상세 조회 | `post_id`: `1` 이상 정수(bool 거부) / 존재하지 않는 ID(`404`)·API 오류 시 `ToolError` 반환 |
+| `search_posts` | LLM 답변 생성 없이 하이브리드/벡터/키워드 검색과 `tag`·`days` 필터로 유사 게시글 목록 조회 | `query`(2000자 이하)·`tag`·`days`(`1~365`) 중 최소 1개 필수, `top_k`: `1~20`, `mode`: `hybrid`/`vector`/`keyword` / 조건 누락·오류 시 `ToolError` |
+| `ask_board_rag` | FastAPI `/api/rag/ask`를 호출해 게시판 근거 기반 RAG 답변과 출처 조회 | `question`: 공백 불가·2000자 이하, `top_k`: `1~10`, `mode`: `hybrid`/`vector` / 503·502 등 백엔드 오류 시 `ToolError` |
+| `generate_post_draft` | DB에 저장하지 않고 기존 게시판 태그를 참고해 제목·본문 구조·추천 태그 초안 생성 (LLM 비용 0원) | `topic`: 공백 불가·200자 이하, `key_points`: 문자열 최대 10개, `post_type`: `question`/`troubleshooting`/`sharing`/`discussion` / 유효성 실패 시 `ToolError` |
 
 ## 9. Agent 처리 흐름
 
-<!-- 요청 유형 분류(4종 이상), Tool 선택/실행, 최대 반복 제한, 무한 반복 방지, 실패 반영, 로그 저장 -->
+```text
+사용자 자연어 요청 (+ 선택적 post_id / 초안 컨텍스트)
+  → 1. 요청 유형 분류 (5종: board_qa / duplicate_check / writing_assist / thread_summary / weekly_report)
+  → 2. 실제 MCP stdio 클라이언트(ClientSession)로 app.mcp.server 연결 및 Tool 스키마 동적 조회
+  → 3. Gemini Function Calling 루프 (Tool 선택 → MCP call_tool 실행 → 결과 확인 → 추가 호출 또는 종료)
+  → 4. 가드레일 적용 (최소 1회 Tool 호출, 최대 반복 제한, 동일 호출 무한 반복 차단, 실패 사유 반영)
+  → 5. 최종 답변 + 참고 출처 + 사용 Tool 목록 반환 및 logs/agent_runs.jsonl 저장
+```
+
+1. **요청 유형 분류 ([`app/agent/classifier.py`](app/agent/classifier.py))**: 5가지 유형을 지원합니다.
+   - `board_qa` (게시판 질문 답변) · `duplicate_check` (중복 글 확인 / 작성 전 점검) · `writing_assist` (글쓰기 보조) · `thread_summary` (게시글·댓글 요약) · `weekly_report` (주간 리포트)
+2. **실제 MCP `stdio` 연결 ([`app/agent/mcp_client.py`](app/agent/mcp_client.py))**:
+   - 운영 시 `StdioMcpToolExecutor`가 `python -m app.mcp.server` 프로세스를 표준 `stdio` JSON-RPC `ClientSession`으로 연결해 `list_tools()`로 스키마를 동적 수집하고 Gemini `FunctionDeclaration`으로 변환합니다.
+   - FastAPI `POST /api/agent/run`을 `async def`로 구현해 MCP 서브프로세스가 FastAPI로 HTTP 콜백을 보낼 때도 이벤트 루프 블로킹 없이 처리합니다.
+3. **가드레일 4종 ([`app/agent/runner.py`](app/agent/runner.py))**:
+   - **최소 1회 Tool 호출 보장**: 1턴째 `FunctionCallingConfigMode.ANY` 적용 및 미호출 시 유형별 기본 MCP Tool 폴백 실행
+   - **최대 반복 횟수 제한**: `AGENT_MAX_STEPS`(기본 `5`, 상한 `10`) 도달 시 도구 없이 최종 정리 턴을 실행해 안전 종료
+   - **같은 Tool 무한 반복 방지**: `(tool_name, canonical_json_args)` 조합을 추적해 중복 재호출 시 `blocked_duplicate`로 차단하고 모델에 안내
+   - **Tool 실패 사유 반영**: MCP `ToolError`나 예외 발생 시 오류 내용을 모델에 전달하며, 최종 답변에도 실패 사유가 반드시 포함되도록 후처리 보장
+4. **실행 로그 저장 ([`app/agent/logging.py`](app/agent/logging.py))**: 매 요청마다 `logs/agent_runs.jsonl`에 실행 ID, 요청 유형, 단계 수, 사용 Tool 목록, 단계별 호출 트레이스, 소요 시간(ms), 오류 여부를 기록합니다.
 
 ## 10. 통합 시나리오 실행 결과
 
-<!-- 초안 입력 → "AI로 점검" → 유사 글 검색 → MCP 상세 조회 → 중복/제목/태그/참고 글/사용 Tool 제안 결과 -->
+웹 UI의 **게시글 작성 → "AI로 점검"** 흐름이 아래 6단계로 동작합니다:
+
+1. 사용자가 게시글 작성 화면에 질문 초안(제목·본문)을 입력합니다.
+2. **"AI로 점검"** 버튼을 클릭해 `POST /api/agent/run` (`request_type: "duplicate_check"`)을 호출합니다.
+3. Agent가 MCP `search_posts`로 유사 게시글을 하이브리드 검색합니다.
+4. Agent가 MCP `get_post`로 상위 유사 게시글의 본문·댓글 상세 내용을 조회하고, `generate_post_draft`로 개선 제목·추천 태그를 생성합니다.
+5. 백엔드(`_build_draft_check`)에서 강한 중복 의심(`strong_matches`)과 보조 참고 글(`reference_posts`)을 2등급 분리해 **중복 가능성 판단, 관련 게시글 목록, 새 글 vs 기존 글 댓글 제안, 개선된 제목, 추천 태그, 사용한 MCP Tool 목록**을 화면에 표시합니다.
+6. 사용자는 **"추천 제목·태그 폼에 적용"** 버튼으로 제안을 바로 반영해 게시글을 저장하거나 기존 게시글로 이동해 댓글을 작성합니다.
+
+### LMS 예시 입력 실측 결과
+- **입력 초안**: 제목 `프로세스와 스레드 문맥 교환 비용 질문` / 본문 `프로세스와 스레드 차이를 공부했는데 문맥 교환 비용이 아직 헷갈립니다. 이 질문을 게시판에 올려도 될까요?`
+- **호출된 MCP Tool (실제 `stdio` JSON-RPC)**: `search_posts` → `get_post(#2)` → `generate_post_draft`
+- **출력 요약**:
+  - **중복 가능성 / 제안**: `높음` (`#2 멀티프로세스 vs 멀티스레드 컨텍스트 스위칭 비용 비교` 확인 후 댓글 작성 우선 권장, 새 글 작성 시 구체화 필요)
+  - **관련 게시글**: `#2 멀티프로세스 vs 멀티스레드 컨텍스트 스위칭 비용 비교` (유사도 `0.8011`)
+  - **개선 제목 / 추천 태그**: `[질문] 프로세스와 스레드 문맥 교환 비용` / `OS`, `프로세스`, `스레드`, `컨텍스트스위칭`
+- *(실제 브라우저 화면 캡처 및 `#26` 복붙 케이스 Before/After 비교는 아래 `12. 구현하며 배운 점` → `비교 실험 ③` 참고)*
 
 ## 11. 테스트 질문 5개와 결과
 
-| 번호 | 테스트 질문 | 실행 결과 요약 (참고 게시글 / 사용 Tool 포함) |
+5가지 Agent 요청 유형 전체를 실제 `gemini-3.5-flash-lite` + `stdio` MCP 서버 환경에서 실행한 실측 결과입니다.
+
+| 번호 | 요청 유형 / 테스트 질문 | 실행 결과 요약 (참고 게시글 / 사용 Tool 포함) |
 |---|---|---|
-| 1 | | |
-| 2 | | |
-| 3 | | |
-| 4 | | |
-| 5 | | |
+| 1 | **게시판 질문 답변**<br>`"프로세스와 스레드 차이를 설명한 글을 찾아줘"` | 프로세스(Code·Data·Heap·Stack 독립)와 스레드(Code·Data·Heap 공유, Stack·레지스터 독립) 및 컨텍스트 스위칭 비용 차이를 출처와 함께 정리.<br>**참고 게시글**: `#1 프로세스와 스레드의 핵심 차이가 헷갈립니다`, `#2 멀티프로세스 vs 멀티스레드 컨텍스트 스위칭 비용 비교`, `#3 Race Condition과 Mutex`<br>**사용 Tool**: `ask_board_rag` |
+| 2 | **중복 글 확인 (통합 시나리오)**<br>`"프로세스와 스레드 차이를 공부했는데 문맥 교환 비용이 아직 헷갈립니다. 이 질문을 게시판에 올려도 될까요?"` | 중복 가능성 판단, 기존 `#2` 글 본문·댓글(CR3/TLB 플러시) 확인 결과, 기존 글 댓글/새 글 구체화 제안, 개선 제목(`[질문] 프로세스와 스레드 문맥 교환 비용`) 및 추천 태그(`OS`, `프로세스`, `스레드`, `컨텍스트스위칭`) 제시.<br>**참고 게시글**: `#2 멀티프로세스 vs 멀티스레드 컨텍스트 스위칭 비용 비교`<br>**사용 Tool**: `search_posts`, `get_post`, `generate_post_draft` |
+| 3 | **글쓰기 보조**<br>`"FastAPI와 SQLite 연동 시 잠금 오류 해결 글의 제목과 태그를 추천해줘"` | DB 미저장 초안으로 추천 제목(`[트러블슈팅] FastAPI SQLite 잠금 오류 해결`), 추천 태그(`API`, `SQLite`, `FastAPI`, `백엔드`, `DB`), 4단계 마크다운 본문 구조(문제 상황·원인 분석·해결 방법·배운 점) 생성.<br>**참고 게시글**: `#28 SQLite 사용 시 foreign_keys=ON과 WAL 모드 설정 기록`, `#27 FastAPI와 Flask 중 AI 게시판 프로젝트 백엔드 선택 비교`<br>**사용 Tool**: `generate_post_draft`, `search_posts` |
+| 4 | **게시글·댓글 요약**<br>`"2번 글 댓글 흐름을 정리해줘"` (`post_id=2`) | 질문(스레드 컨텍스트 스위칭 비용·TLB 차이) → 태훈 댓글(동일 주소 공간 유지로 CR3 교체·TLB 플러시 불필요) → 민수 댓글(멀티프로세스의 장애 격리·안정성 장점 보완) 순으로 흐름 요약.<br>**참고 게시글**: `#2 멀티프로세스 vs 멀티스레드 컨텍스트 스위칭 비용 비교`<br>**사용 Tool**: `get_post` |
+| 5 | **주간 리포트**<br>`"이번 주 많이 나온 주제를 알려줘"` | 최근 게시글 기준 주요 태그 Top 항목(`AI`, `RAG`, `Agent`, `MCP`, `회고`, `백엔드`, `PintOS`)과 핵심 논의 주제(RAG 검색 최적화, MCP Agent 설계, 백엔드/회고)를 주간 리포트로 정리.<br>**참고 게시글**: `#29 Git 협업`, `#30 PintOS 회고`, `#31 REST API 상태 코드`, `#32 중복 글 탐지 아이디어`<br>**사용 Tool**: `search_posts`, `list_posts` |
 
 ## 12. 구현하며 배운 점
 
