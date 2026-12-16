@@ -96,7 +96,7 @@ def compare_methods():
     idx = rag.index()
     first, tied, found = {}, {}, {}
     for q, answer in CASES:
-        word, meaning = ranking(idx.word_scores(q)), ranking(idx.dense() @ rag.embed_query(q))
+        word, meaning = ranking(idx.word_scores(q)), ranking(idx.spread(idx.dense() @ rag.embed_query(q)))
         mixed, top = fuse(word, meaning)
         for name, r, best in (("TF-IDF", word, {word[0]}), ("의미 임베딩", meaning, {meaning[0]}), ("하이브리드", mixed, top)):
             first[name] = first.get(name, 0) + (best <= answer)

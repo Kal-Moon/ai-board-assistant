@@ -74,7 +74,7 @@ def _brief(p, score=None):
 def search_posts(query=None, tag=None, date_from=None, date_to=None, limit=5):
     """키워드(유사도), 태그, 기간으로 게시글 검색. 태그와 기간은 검색어가 있든 없든 db.find_posts(SQL) 한 곳에서 거른다."""
     if query:
-        hits = [h for h in rag.search_posts(query, k=None) if rag.reaches(h)]  # k=None: 기준을 넘는 글 전부
+        hits = [h for h in rag.search_posts(query, k=None, level="min") if rag.reaches(h)]  # k=None: 기준을 넘는 글 전부
         posts = {p["id"]: p for p in db.find_posts(tag, date_from, date_to, ids=[h["post_id"] for h in hits])}
         # 1등 기준 자르기는 태그·기간·숨김을 거른 뒤에: 먼저 자르면 조건에 안 맞는 글의 높은 점수에 맞는 글이 잘린다
         hits = rag.relevant([h for h in hits if h["post_id"] in posts])
@@ -117,7 +117,7 @@ def suggest_tags(title, body=""):
     """유사 게시글의 태그 + 본문에 등장하는 기존 태그로 추천 (LLM 없이 동작)."""
     text = f"{title}\n{body}"
     score = Counter()
-    for h in rag.search_posts(text, k=5):
+    for h in rag.search_posts(text, k=5, level="min"):
         if not rag.reaches(h):
             continue
         for t in db.get_post(h["post_id"])["tags"]:
@@ -132,7 +132,7 @@ def suggest_tags(title, body=""):
 
 def detect_duplicate(title, body=""):
     """새 글과 유사한 기존 글 탐지. 판정 기준 점수는 rag.LIMITS."""
-    hits = [h for h in rag.search_posts(f"{title}\n{body}", k=5) if rag.reaches(h, "possible")]
+    hits = [h for h in rag.search_posts(f"{title}\n{body}", k=5, level="min") if rag.reaches(h, "possible")]  # min: 상위 5개를 고르는 범위를 전과 같게
     similar = [{"id": h["post_id"], "title": h["title"], "score": h["score"]} for h in hits]
     # any: 순서에 TF-IDF가 섞여 있어 점수가 가장 높은 글이 1등이 아닐 수 있다
     level = "high" if any(rag.reaches(h, "high") for h in hits) else "possible" if hits else "low"

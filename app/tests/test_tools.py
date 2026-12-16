@@ -294,6 +294,10 @@ assert rag.reaches(hits[0], "high") and not rag.reaches(hits[-1])
 # 순서: 기준을 넘는 글이 먼저, 그 안에서는 임베딩 점수 + WORD_WEIGHT x TF-IDF 순 (점수가 같으면 단어가 겹치는 글이 위)
 rank = [(not rag.reaches(h), -(h["score"] + rag.WORD_WEIGHT * h["words"])) for h in hits]
 assert rank == sorted(rank) and hits[0]["words"] > 0
+# level을 주면 기준을 넘는 글만 다룬다: 통과 글과 순서는 전부 다룰 때와 같고, 미달 글은 안 나온다
+every = rag.search_posts("최단 경로", k=None)
+fast = rag.search_posts("최단 경로", k=None, level="min")
+assert fast == [h for h in every if rag.reaches(h)] and len(fast) < len(every)
 # 1등 기준 자르기: 임베딩은 1등(0.80)과 0.05 넘게 차이 나면 빼고, 기준 미달도 빼고, TF-IDF는 기준만 본다
 emb = [{"score": s, "mode": "embedding"} for s in (0.80, 0.76, 0.74, 0.60)]
 assert [h["score"] for h in rag.relevant(emb)] == [0.80, 0.76] and rag.relevant([]) == []
@@ -318,6 +322,7 @@ rag.EMBED_NOW = 1
 old = [db.create_post(f"밀린 글 {i}", "다익스트라", "t", [], "2025-01-01T00:00:00") for i in range(3)]
 new_id = db.create_post("또 새 글", "다익스트라", "t", [])
 assert found(new_id) and not any(map(found, old)) and rag.index().missing == 3
+assert len(rag.index().dense()) == len(rag.index().chunks) - 3  # 벡터 없는 chunk는 행렬에 넣지 않는다
 db.add_comment(old[0], "t", "댓글")
 assert found(old[0]) and not found(old[1]) and rag.index().missing == 2
 assert sent[3:] == [("RETRIEVAL_DOCUMENT", 1)] * 2  # 검색을 되풀이해도 더 부르지 않는다

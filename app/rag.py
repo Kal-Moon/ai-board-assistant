@@ -82,8 +82,8 @@ def forget_vectors(before, after=None):
 
 
 def embed_chunks(chunks, recent):
-    """DB에 저장된 벡터를 재사용하고, 새로 생긴 chunk만 API로 임베딩한다. (벡터들, 아직 벡터가 없는 chunk 수)
-    새 chunk가 EMBED_NOW보다 많으면 recent가 참인 것만 만들고 나머지는 0으로 채운다. 0인 chunk는 검색에 나오지 않는다."""
+    """DB에 저장된 벡터를 재사용하고, 새로 생긴 chunk만 API로 임베딩한다. (벡터들, 그 벡터의 chunk 번호들, 아직 벡터가 없는 chunk 수)
+    새 chunk가 EMBED_NOW보다 많으면 recent가 참인 것만 만든다. 벡터가 없는 chunk는 행렬에 넣지 않고(점수 0), 검색에 나오지 않는다."""
     keys, cache = [chunk_key(c) for c in chunks], db.get_embeddings()
     new = [(c, r) for k, c, r in zip(keys, chunks, recent) if k not in cache]
     now = [c for c, r in new if r or len(new) <= EMBED_NOW][:EMBED_NOW]
@@ -94,8 +94,9 @@ def embed_chunks(chunks, recent):
         print(f"[rag] chunk {len(new)}개는 아직 임베딩 전이라 검색에서 빠집니다: python app/embed_posts.py", file=sys.stderr)
         if len(new) == len(chunks):
             raise llm.LLMError("임베딩한 글이 하나도 없습니다")
-    empty = bytes(len(next((cache[k] for k in keys if k in cache), b"")))
-    return np.array([np.frombuffer(cache.get(k, empty), dtype=np.float32) for k in keys]), len(new)
+    # 0 벡터 줄을 두면 임베딩이 12%만 찬 지금 행렬이 123MB, 빼면 15MB (README 7절)
+    rows = np.array([i for i, k in enumerate(keys) if k in cache], dtype=np.int64)
+    return np.array([np.frombuffer(cache[keys[i]], dtype=np.float32) for i in rows]), rows, len(new)
 
 
 @lru_cache(maxsize=256)  # 같은 글로 중복 확인과 태그 추천을 잇따라 부를 때 API를 한 번만 쓴다
@@ -128,6 +129,7 @@ class Index:
     def __init__(self, posts, version=None):
         self.version = version
         self.chunks = [(p["id"], p["title"], c) for p in posts for c in post_to_chunks(p)]
+        self.pids = np.array([pid for pid, _, _ in self.chunks], dtype=np.int64)
         since = str(date.today() - timedelta(days=RECENT_DAYS))
         self.recent = {p["id"] for p in posts if max([p["created_at"], p["updated_at"] or "", *(c["created_at"] for c in p["comments"])]) >= since}
         self.vectors = None  # 의미 임베딩과 TF-IDF는 처음 쓸 때 만든다
@@ -161,25 +163,35 @@ class Index:
     def dense(self):
         # embed_posts.py가 그사이 벡터를 더 만들었으면 다시 읽는다
         if self.vectors is None or (self.missing and db.embedding_count() != self.saved):
-            self.vectors, self.missing = embed_chunks([c for _, _, c in self.chunks], [pid in self.recent for pid, _, _ in self.chunks])
+            self.vectors, self.rows, self.missing = embed_chunks([c for _, _, c in self.chunks], [pid in self.recent for pid, _, _ in self.chunks])
             self.saved = db.embedding_count()
         return self.vectors
+
+    def spread(self, part):
+        """벡터가 있는 chunk만의 점수(dense() 줄 순서)를 모든 chunk 자리로 펼친다. 벡터가 없는 chunk는 0."""
+        out = np.zeros(len(self.chunks), dtype=np.float32)
+        out[self.rows] = part
+        return out
 
     def scores(self, query):
         """모든 chunk의 점수와 쓴 방식(LIMITS의 키)."""
         try:
-            return self.dense() @ embed_query(query), "embedding"
+            return self.spread(self.dense() @ embed_query(query)), "embedding"
         except llm.LLMError as e:
             print(f"[rag] 임베딩을 쓸 수 없어 TF-IDF로 검색: {e}", file=sys.stderr)
             return self.word_scores(query), "tfidf"
 
-    def search(self, query):
-        """모든 chunk를 점수 높은 순으로."""
+    def search(self, query, level=None):
+        """chunk를 점수 높은 순으로. level을 주면 그 기준(LIMITS)을 넘는 chunk가 하나라도 있는 글의 chunk만 다룬다.
+        기준을 넘는 chunk는 질문마다 1만 개 중 10여 개라, 전부 다루던 tool 검색이 53ms -> 4ms (결과는 같음, README 7절)"""
         if not self.chunks:
             return []
         scores, mode = self.scores(query)
         words = self.word_scores(query) if mode == "embedding" else np.zeros(len(scores))  # 순서를 정할 때만 쓴다
-        order = np.argsort(-scores)
+        pick = np.arange(len(scores))
+        if level:  # 점수는 반올림해서 기준과 비교하므로(reaches) 반올림 폭만큼 아래까지 넣는다
+            pick = np.nonzero(np.isin(self.pids, self.pids[scores >= LIMITS[mode][level] - 0.0005]))[0]
+        order = pick[np.argsort(-scores[pick])]
         return [{"post_id": self.chunks[i][0], "title": self.chunks[i][1], "chunk": self.chunks[i][2], "pos": int(i),
                  "score": round(float(scores[i]), 3), "words": float(words[i]), "mode": mode} for i in order]
 
@@ -201,11 +213,12 @@ def index():
     return _index
 
 
-def search_posts(query, k=TOP_K):
+def search_posts(query, k=TOP_K, level=None):
     """chunk를 게시글 단위로 묶는다 (게시글 점수 = 가장 높은 chunk 점수).
-    순서: 기준(min)을 넘는 글이 먼저, 그 안에서는 점수 + WORD_WEIGHT x 글의 가장 높은 TF-IDF 점수 순."""
+    순서: 기준(min)을 넘는 글이 먼저, 그 안에서는 점수 + WORD_WEIGHT x 글의 가장 높은 TF-IDF 점수 순.
+    level을 주면 그 기준을 넘을 수 있는 글만 돌려준다 (기준 미달 글까지 필요 없는 곳에서 빠르게)."""
     best = {}
-    for hit in index().search(query):
+    for hit in index().search(query, level):
         cur = best.get(hit["post_id"])
         if cur is None:
             best[hit["post_id"]] = {**hit, "parts": [(hit["pos"], hit["chunk"])]}
@@ -228,7 +241,8 @@ def similar_posts(post_id, k=3):
         return []
     try:
         vectors, mode = idx.dense(), "embedding"
-        scores = (vectors[mine] @ vectors.T).max(axis=0)
+        own = vectors[np.isin(idx.rows, mine)]  # 이 글의 chunk 중 벡터가 있는 것
+        scores = idx.spread((own @ vectors.T).max(axis=0)) if len(own) else np.zeros(len(idx.chunks))
     except llm.LLMError as e:
         print(f"[rag] 임베딩을 쓸 수 없어 TF-IDF로 비교: {e}", file=sys.stderr)
         rows, mode = idx.tfidf()[1], "tfidf"
