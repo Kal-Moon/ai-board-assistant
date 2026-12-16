@@ -74,13 +74,14 @@ def _brief(p, score=None):
 def search_posts(query=None, tag=None, date_from=None, date_to=None, limit=5):
     """키워드(유사도), 태그, 기간으로 게시글 검색. 태그와 기간은 검색어가 있든 없든 db.find_posts(SQL) 한 곳에서 거른다."""
     if query:
-        hits = rag.relevant(rag.search_posts(query, k=None))  # k=None: 기준을 넘고 1등과 가까운 글 전부
+        hits = [h for h in rag.search_posts(query, k=None) if rag.reaches(h)]  # k=None: 기준을 넘는 글 전부
         posts = {p["id"]: p for p in db.find_posts(tag, date_from, date_to, ids=[h["post_id"] for h in hits])}
+        # 1등 기준 자르기는 태그·기간·숨김을 거른 뒤에: 먼저 자르면 조건에 안 맞는 글의 높은 점수에 맞는 글이 잘린다
+        hits = rag.relevant([h for h in hits if h["post_id"] in posts])
         # snippet: 질문과 가장 가까운 조각 (앞줄 "[#id] 제목"은 빼고). 이것만으로 답할 수 있으면 get_post를 또 부르지 않는다
         # complete: 글과 댓글이 조각 하나에 다 들어가서 snippet이 곧 글 전체다
         result = [{**_brief(posts[h["post_id"]], h["score"]), "snippet": h["chunk"].split("\n", 1)[-1],
-                   "complete": len(h["chunks"]) == 1} for h in hits
-                  if h["post_id"] in posts]  # 숨겼거나 태그·기간이 안 맞는 글은 posts에 없다
+                   "complete": len(h["chunks"]) == 1} for h in hits]
     else:
         result = [_brief(p) for p in db.find_posts(tag, date_from, date_to)]  # 기간과 태그는 SQL에서 거른다
     return {"count": len(result), "posts": result[:limit],
@@ -133,7 +134,8 @@ def detect_duplicate(title, body=""):
     """새 글과 유사한 기존 글 탐지. 판정 기준 점수는 rag.LIMITS."""
     hits = [h for h in rag.search_posts(f"{title}\n{body}", k=5) if rag.reaches(h, "possible")]
     similar = [{"id": h["post_id"], "title": h["title"], "score": h["score"]} for h in hits]
-    level = "high" if hits and rag.reaches(hits[0], "high") else "possible" if hits else "low"
+    # any: 순서에 TF-IDF가 섞여 있어 점수가 가장 높은 글이 1등이 아닐 수 있다
+    level = "high" if any(rag.reaches(h, "high") for h in hits) else "possible" if hits else "low"
     return {"duplicate_level": level, "similar_posts": similar}
 
 

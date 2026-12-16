@@ -344,4 +344,22 @@ assert db.embedding_count() == n_vectors
 llm.embed = real_embed  # 키가 없으니 LLMError -> 새 질문은 TF-IDF로
 assert rag.search_posts("프로세스와 스레드 차이가 뭔가요")[0]["mode"] == "tfidf"
 
+# 태그를 주면 1등 기준 자르기는 태그 글끼리: 다른 태그 글(0.90) 때문에 태그 글(0.80)이 잘리지 않는다
+other, tagged = (db.create_post(t, "본문", "t", [tag]) for t, tag in (("다른 글", "다른태그"), ("태그 글", "찾는태그")))
+real_search = rag.search_posts
+
+
+def fake_hits(*scores):
+    return lambda *a, **kw: [{"post_id": pid, "title": "", "chunk": "", "chunks": [""], "score": s, "words": w,
+                              "mode": "embedding"} for pid, s, w in scores]
+
+
+rag.search_posts = fake_hits((other, 0.90, 0.0), (tagged, 0.80, 0.0))
+assert [p["id"] for p in mcp_tools.search_posts("질문", tag="찾는태그")["posts"]] == [tagged]
+assert [p["id"] for p in mcp_tools.search_posts("질문")["posts"]] == [other]
+# 중복 판정은 1등만이 아니라 전부 본다: 단어 점수 덕에 0.76 글이 0.79 글보다 앞에 서도 high
+rag.search_posts = fake_hits((other, 0.76, 0.5), (tagged, 0.79, 0.0))
+assert mcp_tools.detect_duplicate("제목")["duplicate_level"] == "high"
+rag.search_posts = real_search
+
 print("all tests passed")
