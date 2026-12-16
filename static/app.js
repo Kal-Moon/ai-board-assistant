@@ -1,7 +1,7 @@
 "use strict";
 // 화면 5개 공통 스크립트. 서버·LLM 값은 모두 textContent로만 렌더링해 XSS를 원천 차단한다.
 // --- 풀이: 화면 5개(목록, 상세, 글쓰기, AI 도우미, 모니터)가 이 파일 하나를 같이 쓴다. 맨 아래에서 body의 data-page 값을 보고 해당 init 함수 하나만 실행한다.
-// --- '원천 차단'은 과장이다. 실제로는 이 파일 안에서 innerHTML을 쓰지 않고 textContent로만 글자를 넣어서, 글 속 <script> 같은 태그가 실행되지 않고 글자로 보인다는 뜻이다(템플릿 HTML 쪽은 이번에 확인하지 않음).
+// --- '원천 차단'은 과장이다. 실제로는 이 파일 안에서 HTML 문자열을 그대로 끼워 넣는 방식을 쓰지 않고 textContent로만 글자를 넣어서, 글 속 <script> 같은 태그가 실행되지 않고 글자로 보인다는 뜻이다(템플릿 HTML 쪽은 이번에 확인하지 않음).
 
 // $: CSS 선택자로 요소 하나 찾기 (document.querySelector의 짧은 이름)
 const $ = (sel) => document.querySelector(sel);
