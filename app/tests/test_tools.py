@@ -294,6 +294,10 @@ assert rag.reaches(hits[0], "high") and not rag.reaches(hits[-1])
 # 순서: 기준을 넘는 글이 먼저, 그 안에서는 임베딩 점수 + WORD_WEIGHT x TF-IDF 순 (점수가 같으면 단어가 겹치는 글이 위)
 rank = [(not rag.reaches(h), -(h["score"] + rag.WORD_WEIGHT * h["words"])) for h in hits]
 assert rank == sorted(rank) and hits[0]["words"] > 0
+# 1등 기준 자르기: 임베딩은 1등(0.80)과 0.05 넘게 차이 나면 빼고, 기준 미달도 빼고, TF-IDF는 기준만 본다
+emb = [{"score": s, "mode": "embedding"} for s in (0.80, 0.76, 0.74, 0.60)]
+assert [h["score"] for h in rag.relevant(emb)] == [0.80, 0.76] and rag.relevant([]) == []
+assert len(rag.relevant([{"score": 0.9, "mode": "tfidf"}, {"score": 0.2, "mode": "tfidf"}, {"score": 0.1, "mode": "tfidf"}])) == 2
 n_chunks = len(rag.index().chunks)
 assert n_chunks <= rag.EMBED_NOW
 assert sent == [("RETRIEVAL_DOCUMENT", n_chunks), ("RETRIEVAL_QUERY", 1)]

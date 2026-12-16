@@ -74,7 +74,7 @@ def _brief(p, score=None):
 def search_posts(query=None, tag=None, date_from=None, date_to=None, limit=5):
     """키워드(유사도), 태그, 기간으로 게시글 검색. 태그와 기간은 검색어가 있든 없든 db.find_posts(SQL) 한 곳에서 거른다."""
     if query:
-        hits = [h for h in rag.search_posts(query, k=None) if rag.reaches(h)]  # k=None: 점수 기준을 넘는 글 전부
+        hits = rag.relevant(rag.search_posts(query, k=None))  # k=None: 기준을 넘고 1등과 가까운 글 전부
         posts = {p["id"]: p for p in db.find_posts(tag, date_from, date_to, ids=[h["post_id"] for h in hits])}
         # snippet: 질문과 가장 가까운 조각 (앞줄 "[#id] 제목"은 빼고). 이것만으로 답할 수 있으면 get_post를 또 부르지 않는다
         # complete: 글과 댓글이 조각 하나에 다 들어가서 snippet이 곧 글 전체다

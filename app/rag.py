@@ -244,6 +244,19 @@ def reaches(hit, level="min"):
     return hit["score"] >= LIMITS[hit["mode"]][level]
 
 
+# 기준을 넘어도 1등 점수보다 이만큼 넘게 낮으면 뺀다. 관련 글은 92% -> 91%만 잃고 통과한 글 중 정답 59% -> 76%,
+# 통과 글 수가 실제 관련 글 수에 가까워짐(오차 +12 -> +1). 임베딩만 쟀고 TF-IDF는 점수 폭이 달라 쓰지 않음 (README 7절)
+GAP = {"embedding": 0.05, "tfidf": None}
+
+
+def relevant(hits):
+    """기준(min)을 넘고 1등 점수와 GAP 이내인 글만 (순서는 그대로)."""
+    if not hits:
+        return []
+    top, gap = max(h["score"] for h in hits), GAP[hits[0]["mode"]]
+    return [h for h in hits if reaches(h) and (gap is None or h["score"] >= top - gap)]
+
+
 # ---------- 답변 ----------
 SYSTEM = """너는 개발 학습 게시판의 AI 도우미다.
 반드시 아래 <context>의 게시글 내용만 근거로 한국어로 답한다.
