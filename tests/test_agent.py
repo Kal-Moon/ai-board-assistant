@@ -421,3 +421,61 @@ def test_agent_end_to_end_real_stdio_mcp_client(tmp_path: Path, monkeypatch: pyt
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)
+
+
+def test_draft_check_tiers_exact_copy_paraphrased_and_brand_new():
+    from app.agent.runner import _build_draft_check
+    from app.agent.types import McpToolOutcome
+
+    # Case A: Exact copy of #26 among 5 search_posts hits -> only #26 in related_posts/strong_matches
+    exact_hits = [
+        {"post_id": 26, "title": "Agent 구현 시 무한 루프 방지와 최대 반복 횟수 제한 설계", "score": 0.0328, "vector_score": 0.8735, "tags": ["AI", "MCP", "Agent"], "comment_count": 1},
+        {"post_id": 25, "title": "MCP Tool 입력값 검증과 일관된 오류 응답 포맷 설계", "score": 0.032, "vector_score": 0.7192, "tags": ["AI", "MCP", "예외처리", "로깅"], "comment_count": 1},
+        {"post_id": 12, "title": "이분 탐색(Binary Search) 경계 조건 무한 루프 안 빠지는 팁", "score": 0.0299, "vector_score": 0.5719, "tags": ["알고리즘", "이분탐색"], "comment_count": 1},
+    ]
+    res_exact = _build_draft_check(
+        "duplicate_check",
+        [
+            ("search_posts", McpToolOutcome(is_error=False, payload={"posts": exact_hits}, raw_text="")),
+            ("generate_post_draft", McpToolOutcome(is_error=False, payload={"title": "[질문] Agent 구현 시 무한 루프 방지와 최대 반복 횟수 제한 설계", "suggested_tags": ["AI", "MCP", "Agent", "예외처리", "로깅"]}, raw_text="")),
+        ],
+        AgentContext(draft_title="Agent 구현 시 무한 루프 방지와 최대 반복 횟수 제한 설계"),
+    )
+    assert res_exact is not None
+    assert res_exact["duplicate_risk"] == "high"
+    assert [p["post_id"] for p in res_exact["related_posts"]] == [26]
+    assert [p["post_id"] for p in res_exact["strong_matches"]] == [26]
+    assert [p["post_id"] for p in res_exact["reference_posts"]] == [25, 12]
+    assert res_exact["suggested_tags"] == ["AI", "MCP", "Agent"]
+
+    # Case B: Paraphrased question -> keeps both close strong hits (#2, #1), separates weaker hits (#3, #5)
+    para_hits = [
+        {"post_id": 2, "title": "멀티프로세스 vs 멀티스레드 컨텍스트 스위칭 비용 비교", "score": 0.0328, "vector_score": 0.8011, "tags": ["OS", "프로세스", "스레드", "컨텍스트스위칭"], "comment_count": 2},
+        {"post_id": 1, "title": "프로세스와 스레드의 핵심 차이가 헷갈립니다", "score": 0.0323, "vector_score": 0.7215, "tags": ["OS", "프로세스", "스레드", "CS"], "comment_count": 2},
+        {"post_id": 3, "title": "멀티스레드 환경에서 Race Condition과 Mutex 사용법 정리", "score": 0.0313, "vector_score": 0.6578, "tags": ["OS", "스레드", "동기화"], "comment_count": 1},
+    ]
+    res_para = _build_draft_check(
+        "duplicate_check",
+        [("search_posts", McpToolOutcome(is_error=False, payload={"posts": para_hits}, raw_text=""))],
+        AgentContext(draft_title="프로세스와 스레드 문맥 교환 비용 질문"),
+    )
+    assert res_para is not None
+    assert res_para["duplicate_risk"] == "high"
+    assert [p["post_id"] for p in res_para["related_posts"]] == [2, 1]
+    assert [p["post_id"] for p in res_para["reference_posts"]] == [3]
+
+    # Case C: Brand-new topic where FTS5 matched generic words with low vector_score (< 0.65)
+    weak_hits = [
+        {"post_id": 26, "title": "Agent 구현 시 무한 루프 방지와 최대 반복 횟수 제한 설계", "score": 0.0323, "vector_score": 0.6039, "tags": ["AI", "MCP", "Agent"], "comment_count": 1},
+    ]
+    res_new = _build_draft_check(
+        "duplicate_check",
+        [("search_posts", McpToolOutcome(is_error=False, payload={"posts": weak_hits}, raw_text=""))],
+        AgentContext(draft_title="Redis 캐시 스탬피드 방지 전략 질문"),
+    )
+    assert res_new is not None
+    assert res_new["duplicate_risk"] == "low"
+    assert res_new["recommendation"] == "create_new_post"
+    assert res_new["related_posts"] == []
+    assert [p["post_id"] for p in res_new["reference_posts"]] == [26]
+

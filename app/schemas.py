@@ -211,6 +211,8 @@ class AgentDraftCheck(BaseModel):
     recommendation: Literal["comment_on_existing", "create_new_post"]
     reason: str
     related_posts: list[AgentDraftRelatedPost]
+    strong_matches: list[AgentDraftRelatedPost] = Field(default_factory=list)
+    reference_posts: list[AgentDraftRelatedPost] = Field(default_factory=list)
     suggested_title: str | None = None
     suggested_tags: list[str]
     body_structure: str | None = None

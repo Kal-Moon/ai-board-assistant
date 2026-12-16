@@ -422,6 +422,15 @@ def _collect_sources(
     ]
 
 
+def _normalize_title_for_match(title: str | None) -> str:
+    if not title:
+        return ""
+    cleaned = title.strip()
+    if cleaned.startswith("[") and "]" in cleaned[:20]:
+        cleaned = cleaned[cleaned.find("]") + 1 :].strip()
+    return "".join(ch.lower() for ch in cleaned if ch.isalnum())
+
+
 def _build_draft_check(
     request_type: RequestType,
     tool_outputs: list[tuple[str, McpToolOutcome]],
@@ -446,22 +455,25 @@ def _build_draft_check(
         elif tool_name == "generate_post_draft":
             draft_payload = outcome.payload
 
-    # Deduplicate related posts preserving best score
+    # Deduplicate candidate posts preserving best similarity score
     related_by_id: dict[int, dict[str, Any]] = {}
     for hit in search_posts_hits:
         pid = int(hit["post_id"])
-        if pid not in related_by_id or float(hit.get("score") or 0.0) > float(
-            related_by_id[pid].get("score") or 0.0
-        ):
+        existing = related_by_id.get(pid)
+        hit_vec = float(hit["vector_score"]) if hit.get("vector_score") is not None else None
+        hit_score = float(hit["score"]) if hit.get("score") is not None else None
+        existing_rank_val = (
+            existing["vector_score"]
+            if existing and existing.get("vector_score") is not None
+            else (existing.get("score") or 0.0 if existing else -1.0)
+        )
+        new_rank_val = hit_vec if hit_vec is not None else (hit_score or 0.0)
+        if existing is None or new_rank_val > existing_rank_val:
             related_by_id[pid] = {
                 "post_id": pid,
                 "title": str(hit.get("title") or ""),
-                "score": round(float(hit["score"]), 4) if hit.get("score") is not None else None,
-                "vector_score": (
-                    round(float(hit["vector_score"]), 4)
-                    if hit.get("vector_score") is not None
-                    else None
-                ),
+                "score": round(hit_score, 4) if hit_score is not None else None,
+                "vector_score": round(hit_vec, 4) if hit_vec is not None else None,
                 "tags": list(hit.get("tags") or []),
                 "comment_count": int(hit.get("comment_count", 0)),
             }
@@ -477,34 +489,100 @@ def _build_draft_check(
                 "comment_count": len(detail.get("comments") or []),
             }
 
-    related_posts = sorted(
+    draft_title_norm = _normalize_title_for_match(context.draft_title if context else None)
+
+    def _is_exact_title(post: dict[str, Any]) -> bool:
+        if len(draft_title_norm) < 4:
+            return False
+        post_norm = _normalize_title_for_match(post.get("title"))
+        return bool(post_norm) and post_norm == draft_title_norm
+
+    all_candidates = sorted(
         related_by_id.values(),
-        key=lambda item: (item["score"] is not None, item["score"] or 0.0),
+        key=lambda item: (
+            _is_exact_title(item),
+            item["vector_score"] is not None,
+            item["vector_score"] if item["vector_score"] is not None else (item["score"] or 0.0),
+            item["score"] or 0.0,
+        ),
         reverse=True,
     )[:5]
 
-    top_vector = max((p["vector_score"] or 0.0 for p in related_posts), default=0.0)
-    top_score = max((p["score"] or 0.0 for p in related_posts), default=0.0)
+    exact_matches = [p for p in all_candidates if _is_exact_title(p)]
+    vec_scores = [p["vector_score"] for p in all_candidates if p["vector_score"] is not None]
+    has_vectors = bool(vec_scores)
+    top_vector = max(vec_scores, default=0.0)
+    top_score = max((p["score"] or 0.0 for p in all_candidates), default=0.0)
 
-    if related_posts and (top_vector >= 0.78 or top_score >= 0.030):
+    # Option 1 tiering: keep wide 1st-stage recall in reference_posts while surfacing high-precision strong_matches.
+    strong_matches: list[dict[str, Any]] = []
+    reference_posts: list[dict[str, Any]] = []
+
+    if exact_matches:
+        exact_ids = {p["post_id"] for p in exact_matches}
+        strong_matches = [p for p in all_candidates if p["post_id"] in exact_ids]
+        reference_posts = [p for p in all_candidates if p["post_id"] not in exact_ids]
+    elif has_vectors and top_vector >= 0.78:
+        gap_limit = 0.09
+        for p in all_candidates:
+            vec = p["vector_score"]
+            if vec is not None and vec >= 0.70 and (top_vector - vec) <= gap_limit:
+                strong_matches.append(p)
+            else:
+                reference_posts.append(p)
+    elif not has_vectors and all_candidates:
+        # Keyword-only fallback (used in offline/unit tests without vector embeddings)
+        for p in all_candidates:
+            sc = p["score"] or 0.0
+            if top_score > 0 and sc >= max(top_score * 0.6, 1.0):
+                strong_matches.append(p)
+            else:
+                reference_posts.append(p)
+    else:
+        reference_posts = list(all_candidates)
+
+    if exact_matches or (has_vectors and top_vector >= 0.78) or (not has_vectors and top_score >= 3.0):
         duplicate_risk = "high"
         recommendation = "comment_on_existing"
+        lead = strong_matches[0] if strong_matches else all_candidates[0]
         reason = (
-            f"유사도가 높은 기존 게시글(#{related_posts[0]['post_id']} "
-            f"'{related_posts[0]['title']}')이 이미 존재합니다. 기존 글에 댓글로 추가 질문하거나 "
+            f"유사도가 높은 기존 게시글(#{lead['post_id']} "
+            f"'{lead['title']}')이 이미 존재합니다. 기존 글에 댓글로 추가 질문하거나 "
             "기존 글과 다른 구체적인 포인트를 제목에 명시하는 것을 권장합니다."
         )
-    elif related_posts and (top_vector >= 0.65 or top_score >= 0.015):
+    elif (has_vectors and top_vector >= 0.66) or (not has_vectors and bool(all_candidates)):
         duplicate_risk = "medium"
         recommendation = "create_new_post"
+        lead = (strong_matches or reference_posts)[0]
         reason = (
-            f"연관된 기존 게시글(#{related_posts[0]['post_id']} 등)이 있습니다. "
+            f"연관된 기존 게시글(#{lead['post_id']} 등)이 있습니다. "
             "기존 글 내용을 먼저 확인한 뒤, 아직 다뤄지지 않은 세부 질문을 중심으로 새 글을 작성해 보세요."
         )
     else:
         duplicate_risk = "low"
         recommendation = "create_new_post"
         reason = "직접적으로 중복되는 기존 게시글이 확인되지 않아 새 글로 작성하기 적합합니다."
+
+    if strong_matches:
+        displayed_related = strong_matches
+    elif has_vectors:
+        displayed_related = [
+            p for p in reference_posts if (p["vector_score"] or 0.0) >= 0.65
+        ]
+    else:
+        displayed_related = reference_posts
+
+    def _serialize_related(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {
+                "post_id": p["post_id"],
+                "title": p["title"],
+                "score": p["score"],
+                "tags": p["tags"],
+                "comment_count": p["comment_count"],
+            }
+            for p in posts
+        ]
 
     suggested_title = (
         str(draft_payload.get("title") or "").strip()
@@ -516,23 +594,25 @@ def _build_draft_check(
         if draft_payload
         else list(context.draft_tags or []) if context else []
     )
-    if request_type == "duplicate_check" and related_posts:
+    if request_type == "duplicate_check" and displayed_related:
+        tag_sources = strong_matches if strong_matches else displayed_related[:2]
         top_related_tags: list[str] = []
         seen_lower: set[str] = set()
-        for post in related_posts[:2]:
+        for post in tag_sources:
             for tag in post.get("tags") or []:
                 key = str(tag).strip().lower()
                 if key and key not in seen_lower:
                     seen_lower.add(key)
                     top_related_tags.append(str(tag).strip())
-        for tag in raw_suggested_tags:
-            key = str(tag).strip().lower()
-            if key and key not in seen_lower and len(top_related_tags) < 5:
-                if key in (suggested_title or "").lower() or any(
-                    key == t.lower() for p in related_posts for t in (p.get("tags") or [])
-                ):
-                    seen_lower.add(key)
-                    top_related_tags.append(str(tag).strip())
+        if not exact_matches:
+            for tag in raw_suggested_tags:
+                key = str(tag).strip().lower()
+                if key and key not in seen_lower and len(top_related_tags) < 5:
+                    if key in (suggested_title or "").lower() or any(
+                        key == t.lower() for p in displayed_related for t in (p.get("tags") or [])
+                    ):
+                        seen_lower.add(key)
+                        top_related_tags.append(str(tag).strip())
         suggested_tags = top_related_tags[:5] or raw_suggested_tags[:5]
     else:
         suggested_tags = raw_suggested_tags
@@ -546,16 +626,9 @@ def _build_draft_check(
         "duplicate_risk": duplicate_risk,
         "recommendation": recommendation,
         "reason": reason,
-        "related_posts": [
-            {
-                "post_id": p["post_id"],
-                "title": p["title"],
-                "score": p["score"],
-                "tags": p["tags"],
-                "comment_count": p["comment_count"],
-            }
-            for p in related_posts
-        ],
+        "related_posts": _serialize_related(displayed_related),
+        "strong_matches": _serialize_related(strong_matches),
+        "reference_posts": _serialize_related(reference_posts),
         "suggested_title": suggested_title or None,
         "suggested_tags": suggested_tags,
         "body_structure": body_structure or None,
